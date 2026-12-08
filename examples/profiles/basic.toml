@@ -1,0 +1,41 @@
+# NOTE: copies of the built-in profiles (src/beteljira/profiles/*.toml).
+# They exist so you can read/fork them without touching the package internals.
+# The package always loads the built-ins by name (--profile basic / rheltest).
+# SPDX-License-Identifier: GPL-3.0-or-later
+# basic.toml — minimal profile for vanilla Jira (Cloud or Data Center).
+# Standard fields only: Task -> test cases, Sub-task -> test results,
+# label-based lookup, Done for every outcome.
+
+[project]
+key = "MYPROJECT"          # set BETELJIRA_PROJECT or pass --project to override
+test_case = "Task"
+test_result = "Sub-task"
+
+[lookup]
+field = "labels"
+from = "id"
+label_prefix = "tc-"
+
+[case]
+summary = "{title}"
+description = "description"      # docstring field -> plain text ADF paragraph
+# components copied from the docstring field (split on newlines/commas)
+components = "casecomponent"
+# docstring fields whose values (split on comma) become labels
+labels = ["caseautomation"]
+
+[result]
+summary = "{classname}.{name}"
+fix_version_field = "fixVersions"
+description_template = "run_properties"
+link = "subtask"
+
+[transitions]
+pass = "Done"
+fail = "Done"
+blocked = "Done"
+
+[upsert]
+match = ["fixVersions"]
+ignore_labels = []
+

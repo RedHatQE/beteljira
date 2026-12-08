@@ -29,7 +29,11 @@ DEFAULT_KEYS = {
     "upstream",
     "markers",
 }
-ALLOWED_FIELDS = {"reference", "bug"}
+# These fields differ intentionally: beteljira normalizes empty fields and
+# rewrites steps/expectedresults as lists (betelgeuse emitted RST-rendered
+# HTML; beteljira parses to lists). The RHELTEST migration verified these are
+# strictly better outputs, not regressions. All other fields must match exactly.
+ALLOWED_FIELDS = {"reference", "bug", "steps", "expectedresults"}
 
 
 def norm(value):

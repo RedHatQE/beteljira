@@ -85,23 +85,17 @@ class Profile:
     result_component_version_field: str = ""
     result_test_steps_field: str = ""
     result_test_steps_format: str = "parameters"
-    result_labels_from: list = field(default_factory=list)
     result_link: str = "subtask"  # 'subtask' (v1)
 
     # Transitions
     transition_pass: str = "3"
     transition_fail: str = "4"
-    transition_blocked: str = "5"
 
     # Upsert semantics
     upsert_match: list = field(
         default_factory=list
     )  # list of field ids/aliases to match on
     ignore_labels: list = field(default_factory=list)
-
-    # Links
-    link_tests: str = "Tests"
-    link_blocks: str = "Blocks"
 
     # Description building
     description_template: str = "run_properties"
@@ -151,7 +145,6 @@ def _build_profile(name, data):
     result = data.get("result", {})
     upsert = data.get("upsert", {})
     transitions = data.get("transitions", {})
-    links = data.get("links", {})
 
     unknown_top = set(data) - {
         "project",
@@ -160,7 +153,6 @@ def _build_profile(name, data):
         "result",
         "upsert",
         "transitions",
-        "links",
     }
     if unknown_top:
         raise ProfileError(f"Unknown profile sections: {sorted(unknown_top)}")
@@ -220,13 +212,9 @@ def _build_profile(name, data):
 
     profile.transition_pass = str(transitions.get("pass", "3"))
     profile.transition_fail = str(transitions.get("fail", "4"))
-    profile.transition_blocked = str(transitions.get("blocked", "5"))
 
     profile.upsert_match = list(upsert.get("match", profile.upsert_match))
     profile.ignore_labels = list(upsert.get("ignore_labels", profile.ignore_labels))
-
-    profile.link_tests = links.get("tests", profile.link_tests)
-    profile.link_blocks = links.get("blocks", profile.link_blocks)
 
     # Validation
     problems = []

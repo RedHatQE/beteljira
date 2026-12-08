@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "beteljira"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Record pytest test cases and test results in Jira (betelgeuse successor)"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -58,6 +58,9 @@ packages = ["src/beteljira"]
 testpaths = ["tests"]
 addopts = "-q"
 pythonpath = ["src"]
+markers = [
+    "no_http_bypass: disable the HTTP-localhost guard monkeypatch (security-sensitive tests)",
+]
 
 [tool.ruff]
 target-version = "py310"

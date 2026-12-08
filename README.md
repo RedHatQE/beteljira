@@ -22,14 +22,18 @@ betelgeuse is unmaintained. **beteljira is its successor for Jira.**
 🚧 Early development. See the [documentation](docs/index.md). Do not push to
 `main` until the maintainers say so.
 
-## Quick start (planned interface)
+## Quick start
 
 ```console
-$ pip install beteljira
-$ beteljira validate tests/                     # lint docstrings (betelgeuse --dry-run equivalent)
-$ beteljira test-case create tests/ --dry-run   # show what would be created/updated in Jira
-$ beteljira test-run junit.xml tests/ --dry-run # show what test results would be recorded
+$ pip install git+https://github.com/RedHatQE/beteljira.git
+$ beteljira validate tests/          # lint docstrings
+$ beteljira test-case create tests/  # dry-run: show what would be created/updated (default)
+$ pytest --junitxml=results.xml
+$ beteljira test-run results.xml tests/  # dry-run: show what results would be recorded
+$ beteljira test-case create tests/ --execute   # actually writes to Jira
 ```
+
+Dry-run by default; nothing is written to Jira until `--execute` is passed.
 
 ## Documentation
 

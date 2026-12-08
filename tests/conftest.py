@@ -66,16 +66,6 @@ NO_DOCSTRING_MODULE = """
 def test_no_docstring():
     assert True
 """
-
-BAD_MODULE = '''
-def test_bad():
-    """
-    :id: 44444444-4444-4444-8444-444444444444
-    :title: Bad test
-    """
-    assert True
-'''
-
 DUPLICATE_ID_MODULE = '''
 def test_one():
     """

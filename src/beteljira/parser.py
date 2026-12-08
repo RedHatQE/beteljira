@@ -76,7 +76,8 @@ def _parse_body(lines):
             items.append(current)
         return [_strip_inline_markup(" ".join(item)).strip() for item in items]
 
-    return _strip_inline_markup("\n".join(line.rstrip() for line in lines).strip())
+    text = "\n".join(line.rstrip() for line in lines)
+    return _strip_inline_markup(" ".join(text.split()))
 
 
 def parse_docstring(docstring):

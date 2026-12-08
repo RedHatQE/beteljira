@@ -18,6 +18,14 @@ generic instead of Red Hat-specific.
 Everything is **dry-run by default**: nothing is written to Jira until you pass
 `--execute`.
 
+## Install
+
+beteljira is not on PyPI yet — install from source:
+
+```console
+$ pip install git+https://github.com/RedHatQE/beteljira.git
+```
+
 ## Design principles
 
 - **Generic core** — nothing Red Hat-specific in the codebase. Issue types,

@@ -115,3 +115,28 @@ def test_default_ignore_dirs_not_traversed(tmp_path):
     collected = collect_tests(str(tmp_path))
     tests = flatten_tests(collected)
     assert all(".venv" not in test.module for test in tests)
+
+
+def test_multiline_title_does_not_bleed_newlines(tmp_path):
+    write_module(
+        tmp_path,
+        "test_sample.py",
+        '''
+def test_multiline():
+    """
+    :id: eeeeeeee-6666-4666-8666-eeeeeeeeeeee
+    :title: Verify thing
+        across two lines
+    :description: x
+    :steps:
+        1. step
+    :expectedresults:
+        1. result
+    """
+    assert True
+''',
+    )
+    collected = collect_tests(str(tmp_path))
+    test = flatten_tests(collected)[0]
+    assert "\n" not in test.fields["title"]
+    assert test.fields["title"] == "Verify thing across two lines"

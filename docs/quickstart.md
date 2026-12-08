@@ -6,8 +6,11 @@ This walks you from nothing to a validated dry-run against your own Jira.
 
 ```console
 $ python3 -m venv .venv && source .venv/bin/activate
-$ pip install beteljira
+$ pip install git+https://github.com/RedHatQE/beteljira.git
 ```
+
+(Or from a local checkout: `pip install -e '.[test]'`. PyPI release is pending
+OIDC trusted-publisher setup.)
 
 For development, install from a checkout:
 
@@ -49,7 +52,7 @@ Exit code is 0 when clean, 1 when violations are found — ready for CI.
 ## 4. Dry-run everything against Jira
 
 ```console
-$ beteljira test-case create tests/ --dry-run
+$ beteljira test-case create tests/
 DRY-RUN: no changes made to Jira
   WOULD CREATE tests/test_connect.py::test_connect_registers_host
   ...

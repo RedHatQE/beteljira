@@ -36,6 +36,3 @@ blocked = "Done"
 match = ["fixVersions"]
 ignore_labels = []
 
-[links]
-tests = "Relates"
-blocks = "Blocks"

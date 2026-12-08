@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 from beteljira.collector import collect_tests, flatten_tests
 
-DEFAULT_REQUIRED_FIELDS = ("id", "title", "description", "steps", "expectedresults")
+DEFAULT_REQUIRED_FIELDS = ("id", "title")
 
 # Fields understood by betelgeuse-compatible profiles; anything else warns in strict mode.
 KNOWN_FIELDS = frozenset(

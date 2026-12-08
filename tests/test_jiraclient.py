@@ -24,7 +24,7 @@ def _allow_http_localhost(request, monkeypatch):
         return
     monkeypatch.setattr(
         "beteljira.jiraclient._require_https",
-        lambda url, what="JIRA_BASE_URL": None,
+        lambda url, what="BETELJIRA_JIRA_URL": None,
     )
 
 

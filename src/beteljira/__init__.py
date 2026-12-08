@@ -8,4 +8,4 @@ Site-specific mappings (issue types, custom fields, workflow transitions)
 live in *profiles* (TOML files), not in this package. See ``docs/profiles.md``.
 """
 
-__version__ = "0.1.0.dev0"
+__version__ = "0.1.0"

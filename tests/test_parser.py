@@ -12,7 +12,7 @@ def test_parse_field_with_continuation():
     fields = parse_docstring(
         ":description:\n    This is the first line\n    and the second.\n"
     )
-    assert fields["description"] == "This is the first line\nand the second."
+    assert fields["description"] == "This is the first line and the second."
 
 
 def test_parse_numbered_list():
@@ -81,3 +81,18 @@ def test_parse_markers_basic():
 
 def test_parse_markers_empty():
     assert parse_markers([[], []]) == ""
+
+
+def test_truncate_summary_under_limit():
+    from beteljira.fields import truncate_summary
+
+    assert truncate_summary("short") == "short"
+
+
+def test_truncate_summary_over_limit_ellipsis():
+    from beteljira.fields import truncate_summary
+
+    text = "x" * 300
+    result = truncate_summary(text)
+    assert len(result) == 255
+    assert result.endswith("…")

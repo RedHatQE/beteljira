@@ -7,11 +7,8 @@ Correlates ``<testcase>`` elements with collected tests by matching the dotted
 ``name`` stripped) against a collected test's ``junit_id``.
 """
 
-import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-
-_PARAM_RE = re.compile(r"^(.*?)(\[.*\])?$")
 
 
 @dataclass

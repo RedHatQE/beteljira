@@ -28,7 +28,13 @@ def test_bad():
     assert True
 ''',
     )
+    # Default OSS profile requires only id and title — fixture has both, so clean
     report = validate_source(str(tmp_path))
+    assert not report.violations
+
+    # Sub-teams can opt into the full CCT field set with --require
+    full = ("id", "title", "description", "steps", "expectedresults")
+    report = validate_source(str(tmp_path), required_fields=full)
     messages = [v.message for v in report.violations]
     assert any("description" in m for m in messages)
     assert any("steps" in m for m in messages)

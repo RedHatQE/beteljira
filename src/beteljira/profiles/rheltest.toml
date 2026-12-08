@@ -49,8 +49,4 @@ ignore_labels = ["CTC1", "CTC2", "CUT", "RC", "RCBaseline", "RCQualification", "
 [transitions]
 pass = "3"
 fail = "4"
-blocked = "5"
 
-[links]
-tests = "Tests"
-blocks = "Blocks"

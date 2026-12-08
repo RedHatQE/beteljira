@@ -80,7 +80,7 @@ def _sanitize_error_body(response):
     return summary[:_MAX_ERROR_MESSAGE_LENGTH]
 
 
-def _require_https(url, what="JIRA_BASE_URL"):
+def _require_https(url, what="BETELJIRA_JIRA_URL"):
     if not url.lower().startswith("https://"):
         raise JiraConfigurationError(
             f"{what} must use HTTPS (refusing to send credentials): {url}"
@@ -341,18 +341,6 @@ class JiraClient:
             "PUT",
             f"issue/{key}",
             json_body={"update": {"labels": [{"add": label}]}},
-            mutating=True,
-        )
-
-    def add_issue_link(self, link_type, inward_issue, outward_issue):
-        self._request(
-            "POST",
-            "issueLink",
-            json_body={
-                "type": {"name": link_type},
-                "inwardIssue": {"key": inward_issue},
-                "outwardIssue": {"key": outward_issue},
-            },
             mutating=True,
         )
 
