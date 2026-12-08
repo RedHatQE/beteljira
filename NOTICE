@@ -1,0 +1,14 @@
+beteljira
+Copyright (C) 2026 The beteljira authors
+
+This project includes code adapted from Betelgeuse:
+
+    Betelgeuse — a command-line tool to convert Python test cases into
+    Polarion XML
+    Copyright (C) 2017-2021 Red Hat, Inc.
+    https://github.com/SatelliteQE/betelgeuse
+
+Betelgeuse was originally developed by Red Hat (SatelliteQE team) and is
+licensed under the GNU General Public License, version 3. Beteljira is a
+spiritual successor that targets Jira instead of Polarion and is likewise
+licensed under GPL-3.0-or-later.

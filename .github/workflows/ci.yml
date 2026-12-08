@@ -1,0 +1,77 @@
+# SPDX-FileCopyrightText: Red Hat
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: CI
+permissions:
+  contents: read
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-test:
+    name: "test from sources"
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.10"
+          - "3.11"
+          - "3.12"
+          - "3.13"
+        include:
+          - name: "Fedora Latest"
+            image: "registry.fedoraproject.org/fedora:latest"
+    runs-on: 'ubuntu-latest'
+    container:
+      image: ${{ matrix.image }}
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install python3 and pip
+        run: |
+          dnf --setopt install_weak_deps=False install -y python python3-pip || true
+          dnf --setopt install_weak_deps=False install -y python${{ matrix.python-version }} python3-pip
+
+      - name: Create venv
+        run: |
+          python${{ matrix.python-version }} -m venv local_env
+
+      - name: Install beteljira with test extras
+        run: |
+          source ./local_env/bin/activate && pip install '.[test]'
+
+      - name: Run tests
+        run: |
+          source ./local_env/bin/activate && pytest
+
+  install-test:
+    name: "test as installed"
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version:
+          - "3.10"
+          - "3.11"
+          - "3.12"
+          - "3.13"
+    runs-on: 'ubuntu-latest'
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: sources
+          persist-credentials: false
+
+      - name: Install from sources via pip
+        run: pip install sources
+
+      - name: Smoke test the CLI
+        run: beteljira --version

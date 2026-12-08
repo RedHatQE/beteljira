@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: Red Hat
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Docs
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  docs:
+    name: Build docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@a34f0eee628ded5e0eadbb5d24f56b1540ff24ca # v6.0.0
+        with:
+          python-version: "3.12"
+
+      - name: Install docs dependencies
+        run: pip install '.[docs]'
+
+      - name: Build docs
+        run: mkdocs build --strict
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: docs
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0feb60afdb09d8e # v4.0.5

@@ -1,0 +1,71 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "beteljira"
+version = "0.1.0.dev0"
+description = "Record pytest test cases and test results in Jira (betelgeuse successor)"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.10"
+authors = [
+    { name = "The beteljira authors" },
+]
+keywords = ["pytest", "jira", "test-management", "test-results", "docstrings"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "click>=8.1",
+    "requests>=2.31",
+    "tomli>=2.0; python_version < '3.11'",
+    "docutils>=0.20",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.0",
+    "pytest-httpserver>=1.0",
+]
+docs = [
+    "mkdocs-material>=9.5",
+    "mkdocs-click>=0.8",
+]
+
+[project.scripts]
+beteljira = "beteljira.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/RedHatQE/beteljira"
+Source = "https://github.com/RedHatQE/beteljira"
+Issues = "https://github.com/RedHatQE/beteljira/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/beteljira"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["B011"]
