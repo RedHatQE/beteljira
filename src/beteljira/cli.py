@@ -1,15 +1,85 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Command-line interface for beteljira."""
 
+import json
+import os
+import platform
+import sys
+
 import click
 
 from beteljira import __version__
+from beteljira.collector import collect_tests, flatten_tests
+from beteljira.junit import correlate, parse_junit
+from beteljira.profile import ProfileError, load_profile
+from beteljira.testcases import UpsertReport, build_case_payload, upsert_cases, resolve_case_key
+from beteljira.testresults import (
+    ResultItem,
+    RunContext,
+    build_result_payload,
+    upsert_results,
+)
 from beteljira.validate import (
     DEFAULT_REQUIRED_FIELDS,
     format_report_json,
     format_report_text,
     validate_source,
 )
+
+
+def _load_profile_or_die(profile_source):
+    try:
+        return load_profile(profile_source)
+    except ProfileError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _client_or_die(jira_url=None):
+    from beteljira.jiraclient import client_from_env, JiraConfigurationError
+
+    env = dict(os.environ)
+    if jira_url:
+        env['BETELJIRA_JIRA_URL'] = jira_url
+    try:
+        return client_from_env(env)
+    except JiraConfigurationError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+def _project_or_die(profile, project_option):
+    project = project_option or profile.project or os.environ.get('BETELJIRA_PROJECT')
+    if not project:
+        raise click.ClickException(
+            'Jira project key required: pass --project, set BETELJIRA_PROJECT, or set project.key in the profile'
+        )
+    return project
+
+
+def _collect(paths, ignore_paths):
+    collected = {}
+    for path in paths:
+        collected.update(collect_tests(path, ignore_paths=ignore_paths or None))
+    return flatten_tests(collected)
+
+
+def _print_report(report, dry_run):
+    if dry_run:
+        click.echo('DRY-RUN: no changes made to Jira')
+        for test, _ in report.created:
+            click.echo(f'  WOULD CREATE {test.module}::{test.name}')
+        for test, key in report.updated:
+            click.echo(f'  WOULD UPDATE {key} ({test.module}::{test.name})')
+    else:
+        for test, key in report.created:
+            click.echo(f'  CREATED {key} ({test.module}::{test.name})')
+        for test, key in report.updated:
+            click.echo(f'  UPDATED {key} ({test.module}::{test.name})')
+    for test, reason in report.skipped:
+        click.echo(f'  SKIP {test.module}::{test.name} — {reason}')
+    for test, error in report.failed:
+        click.echo(f'  FAIL {test.module}::{test.name} — {error}', err=True)
+    click.echo(f'{len(report.created)} to create, {len(report.updated)} to update, '
+               f'{len(report.skipped)} skipped, {len(report.failed)} failed')
 
 
 @click.group()
@@ -34,22 +104,23 @@ def main() -> None:
 @click.option("--format", "output_format",
               type=click.Choice(["text", "json"], case_sensitive=False),
               default="text")
-@click.option("--ignore-path", "ignore_paths", multiple=True,
-              help="Exact path to ignore (repeatable).")
+@click.option("--ignore-path", "ignore_paths", multiple=True)
 def validate(source_path, requirements, strict, output_format, ignore_paths):
     """Validate docstrings in a pytest suite (no Jira access needed)."""
+    from beteljira.validate import validate_source as _validate
+
     required = tuple(requirements) if requirements else DEFAULT_REQUIRED_FIELDS
-    all_violations = []
+    violations = []
     for path in source_path:
-        report = validate_source(path, required_fields=required, strict=strict,
-                                 ignore_paths=ignore_paths or None)
-        all_violations.extend(report.violations)
+        report = _validate(path, required_fields=required, strict=strict,
+                           ignore_paths=ignore_paths or None)
+        violations.extend(report.violations)
 
     class _Report:
         pass
 
     report = _Report()
-    report.violations = all_violations
+    report.violations = violations
     if output_format == "json":
         click.echo(format_report_json(report))
     else:
@@ -60,16 +131,163 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
         raise SystemExit(1)
 
 
-@main.command(name="test-case")
-def test_case() -> None:
-    """Create or update Jira test cases from docstrings (not implemented yet)."""
-    raise click.ClickException("test-case: not implemented yet (M2/M3)")
+@main.group(name="test-case")
+def test_case_group() -> None:
+    """Manage Jira Test Cases for a pytest suite."""
+
+
+@test_case_group.command(name="create")
+@click.argument("source_path", nargs=-1, required=True,
+                type=click.Path(exists=True, dir_okay=True))
+@click.option("--profile", "profile_source", default="basic",
+              help="Built-in profile name or path to a TOML profile (default: basic).")
+@click.option("--project", "project_option", default=None,
+              help="Jira project key (overrides profile and BETELJIRA_PROJECT).")
+@click.option("--jira-url", "jira_url", default=None,
+              help="Jira base URL (overrides BETELJIRA_JIRA_URL).")
+@click.option("--format", "output_format",
+              type=click.Choice(["text", "json"], case_sensitive=False),
+              default="text")
+@click.option("--automation-script-format", "automation_script_format", default="{path}#{lineno}",
+              help="URL template for the automation script (default: {path}#{lineno}).")
+@click.option("--execute", "execute", is_flag=True, default=False,
+              help="Write to Jira. Without this flag, only a dry-run is performed.")
+def test_case_create(source_path, profile_source, project_option, jira_url,
+                     output_format, automation_script_format, execute):
+    """Create or update Test Cases from docstrings (upsert; idempotent)."""
+    profile = _load_profile_or_die(profile_source)
+    project = _project_or_die(profile, project_option)
+    profile.project = project
+    tests = _collect(source_path, ())
+
+    if execute:
+        client = _client_or_die(jira_url)
+        try:
+            report = upsert_cases(client, tests, profile, dry_run=False,
+                                  automation_script_format=automation_script_format)
+        finally:
+            client.close()
+    else:
+        report = UpsertReport(dry_run=True)
+        for test in tests:
+            report.created.append((test, None))
+
+    if output_format == "json":
+        payloads = [build_case_payload(t, profile, automation_script_format=automation_script_format)
+                    for t in tests]
+        click.echo(json.dumps(payloads, indent=2))
+        return
+
+    _print_report(report, dry_run=not execute)
+    if not report.ok:
+        raise SystemExit(1)
 
 
 @main.command(name="test-run")
-def test_run() -> None:
-    """Record jUnit results as Jira test results (not implemented yet)."""
-    raise click.ClickException("test-run: not implemented yet (M3)")
+@click.argument("junit_path", type=click.Path(exists=True, dir_okay=False))
+@click.argument("source_path", nargs=-1, required=True,
+                type=click.Path(exists=True, dir_okay=True))
+@click.option("--profile", "profile_source", default="basic",
+              help="Built-in profile name or path to a TOML profile (default: basic).")
+@click.option("--project", "project_option", default=None,
+              help="Jira project key (overrides profile and BETELJIRA_PROJECT).")
+@click.option("--jira-url", "jira_url", default=None,
+              help="Jira base URL (overrides BETELJIRA_JIRA_URL).")
+@click.option("--compose", default='', help="Compose/build under test (e.g. RHEL-10.4-20261125.1).")
+@click.option("--fix-version", default='',
+              help="Jira version name to record (e.g. rhel-10.4). Derived from --compose if unset.")
+@click.option("--arch", "architecture", default='',
+              help="Architecture (default: host architecture).")
+@click.option("--component-version", "component_versions", multiple=True,
+              help="NVR of the component under test (repeatable).")
+@click.option("--test-cycle", default='', help="Test cycle label (e.g. CTC1).")
+@click.option("--fips / --no-fips", "fips", default=None, help="FIPS mode.")
+@click.option("--image-mode", "image_mode", default='', help="Image mode.")
+@click.option("--package-mode", "package_mode", default='', help="Package mode.")
+@click.option("--selinux-mode", "selinux_mode", default='', help="SELinux mode.")
+@click.option("--cdn", default='', help="CDN endpoint.")
+@click.option("--entitlement-server", "entitlement_server", default='', help="Entitlement server URL/hostname.")
+@click.option("--build-url", default='', help="CI build URL to include in the result description.")
+@click.option("--report-url", default='', help="Test report URL to include in the result description.")
+@click.option("--label", "labels", multiple=True, help="Extra label(s) for results (repeatable).")
+@click.option("--extra-property", "extra_properties", multiple=True,
+              help="Extra 'Key=Value' row for the result description table (repeatable).")
+@click.option("--resolve", "resolve", is_flag=True, default=False,
+              help="Resolve Test Case keys (read-only) even in dry-run mode.")
+@click.option("--format", "output_format",
+              type=click.Choice(["text", "json"], case_sensitive=False),
+              default="text")
+@click.option("--execute", "execute", is_flag=True, default=False,
+              help="Write to Jira. Without this flag, only a dry-run is performed.")
+def test_run(junit_path, source_path, profile_source, project_option, jira_url,
+             compose, fix_version, architecture, component_versions, test_cycle,
+             fips, image_mode, package_mode, selinux_mode, cdn, entitlement_server,
+             build_url, report_url, labels, extra_properties, resolve,
+             output_format, execute):
+    """Record jUnit results as Jira Test Results (upsert; idempotent)."""
+    profile = _load_profile_or_die(profile_source)
+    project = _project_or_die(profile, project_option)
+    profile.project = project
+
+    run = RunContext(
+        compose=compose,
+        fix_version=fix_version,
+        architecture=architecture or platform.machine(),
+        fips_mode='' if fips is None else str(bool(fips)).lower(),
+        image_mode=image_mode,
+        package_mode=package_mode,
+        selinux_mode=selinux_mode,
+        cdn=cdn,
+        entitlement_server=entitlement_server,
+        test_cycle=test_cycle,
+        build_url=build_url,
+        report_url=report_url,
+        labels=list(labels),
+        component_versions=list(component_versions),
+        extra_properties=dict(item.split('=', 1) for item in extra_properties if '=' in item),
+    )
+
+    tests = _collect(source_path, ())
+    outcomes = parse_junit(junit_path)
+    matched, unmatched = correlate(outcomes, tests)
+    if unmatched:
+        for outcome in unmatched:
+            click.echo(f'  WARN {outcome.base_id}: present in jUnit but not collected from source — skipped', err=True)
+
+    if output_format == "json" and not execute:
+        payloads = []
+        for outcome, test in matched:
+            if outcome.status == 'skipped':
+                continue
+            item = ResultItem(test=test, outcome=outcome)
+            item.case_key = '(unresolved)'
+            payloads.append(build_result_payload(item, profile, run))
+        click.echo(json.dumps(payloads, indent=2))
+        return
+
+    client = None
+    if execute or resolve:
+        client = _client_or_die(jira_url)
+
+    items = []
+    try:
+        for outcome, test in matched:
+            item = ResultItem(test=test, outcome=outcome)
+            if client is not None:
+                item.case_key = resolve_case_key(client, test, profile)
+            items.append(item)
+
+        if execute:
+            report = upsert_results(client, items, profile, run, dry_run=False)
+        else:
+            report = upsert_results(None, items, profile, run, dry_run=True)
+    finally:
+        if client is not None:
+            client.close()
+
+    _print_report(report, dry_run=not execute)
+    if not report.ok:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

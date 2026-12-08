@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# rheltest.toml — profile for the RHEL Testing (RHELTEST) Jira project on
+# https://redhat.atlassian.net (Linux Engineering, used by RHSM/subman/rhc/
+# insights-client/virt-who among others).
+#
+# Test Case = parent issue ("Test Case" issue type).
+# Test Result = subtask of a Test Case ("Test Result" issue type), one per
+# (fixVersion, architecture, parameters), per the RHELTEST User Guide.
+
+[project]
+key = "RHELTEST"
+test_case = "Test Case"     # issuetype id 10239
+test_result = "Test Result" # issuetype id 10272
+
+[lookup]
+field = "customfield_10591" # "id": exact-match docstring :id: lookup
+from = "id"
+
+[case]
+summary = "{title}"
+description = "description"
+test_steps = "customfield_11498"   # wiki-style table (string field)
+test_steps_format = "table"
+components = "casecomponent"
+labels = ["caseautomation", "caseposneg"]
+assigned_team_field = "customfield_10606"  # AssignedTeam option
+assigned_team_from = "subsystemteam"
+tier_field = "customfield_11499"           # Tier option 0-3, parsed from :tags: Tier N
+external_url_field = "customfield_10766"   # legacy Polarion URL
+external_url_from = "reference"
+automation_url_field = "customfield_10933" # source URL (git forge blob link)
+automation_url_template = "{path}#{lineno}"
+
+[result]
+summary = "{classname}.{name}"
+parameter_field = "customfield_11498"      # "(p1, p2)" for parametrized runs
+compose_field = "customfield_11500"        # Compose Version
+fix_version_field = "fixVersions"          # e.g. rhel-10.4
+architecture_field = "customfield_10772"   # Architecture (option)
+component_version_field = "customfield_10742"
+labels_always = ["Automated"]
+link = "subtask"
+description_template = "run_properties"
+
+[upsert]
+match = ["fixVersions", "customfield_10772", "customfield_11498"]
+ignore_labels = ["CTC1", "CTC2", "CUT", "RC", "RCBaseline", "RCQualification", "0Day", "rheltest-archive"]
+
+[transitions]
+pass = "3"
+fail = "4"
+blocked = "5"
+
+[links]
+tests = "Tests"
+blocks = "Blocks"

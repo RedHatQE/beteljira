@@ -22,7 +22,7 @@ components = "casecomponent"
 labels = ["caseautomation"]
 
 [result]
-summary = "{signature}"
+summary = "{classname}.{name}"
 fix_version_field = "fixVersions"
 description_template = "run_properties"
 link = "subtask"

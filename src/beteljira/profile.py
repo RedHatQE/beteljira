@@ -71,7 +71,7 @@ class Profile:
     case_automation_url_template: str = '{path}#{lineno}'
 
     # Test result field mappings
-    result_summary_template: str = '{signature}'
+    result_summary_template: str = '{classname}.{name}'
     result_parameter_field: str = ''      # writes "(p1, p2)" for parametrized tests
     result_compose_field: str = ''
     result_fix_version_field: str = 'fixVersions'
@@ -97,6 +97,9 @@ class Profile:
 
     # Description building
     description_template: str = 'run_properties'
+
+    # Labels that are always applied to created results (e.g. RHELTEST's "Automated")
+    result_labels_always: list = field(default_factory=list)
 
     # Misc
     strict: bool = True
@@ -140,7 +143,7 @@ def _build_profile(name, data):
     transitions = data.get('transitions', {})
     links = data.get('links', {})
 
-    unknown_top = set(data) - {'project', 'case', 'result', 'upsert', 'transitions', 'links'}
+    unknown_top = set(data) - {'project', 'lookup', 'case', 'result', 'upsert', 'transitions', 'links'}
     if unknown_top:
         raise ProfileError(f'Unknown profile sections: {sorted(unknown_top)}')
 
@@ -149,7 +152,7 @@ def _build_profile(name, data):
     profile.case_type = _issue_type(project.get('test_case'), 'test_case type')
     profile.result_type = _issue_type(project.get('test_result'), 'test_result type')
 
-    lookup = case.get('lookup', {})
+    lookup = data.get('lookup', case.get('lookup', {}))
     if isinstance(lookup, str):
         profile.lookup_field = lookup
     else:
@@ -181,6 +184,7 @@ def _build_profile(name, data):
     profile.result_test_steps_format = result.get('test_steps_format', 'parameters')
     profile.result_link = result.get('link', 'subtask')
     profile.description_template = result.get('description_template', 'run_properties')
+    profile.result_labels_always = list(result.get('labels_always', profile.result_labels_always))
 
     profile.transition_pass = str(transitions.get('pass', '3'))
     profile.transition_fail = str(transitions.get('fail', '4'))

@@ -253,9 +253,12 @@ class JiraClient:
         self._request('PUT', f'issue/{key}', json_body={'fields': fields}, mutating=True)
 
     def transition_issue(self, key, transition_id):
-        self._request('POST', f'issue/{key}/transitions',
-                      json_body={'transition': {'id': str(transition_id)}},
-                      mutating=True)
+        if str(transition_id).isdigit():
+            body = {'transition': {'id': str(transition_id)}}
+        else:
+            # Profiles may name transitions (e.g. "Done") instead of numeric ids
+            body = {'transition': {'name': str(transition_id)}}
+        self._request('POST', f'issue/{key}/transitions', json_body=body, mutating=True)
 
     def get_transitions(self, key):
         result = self._request('GET', f'issue/{key}/transitions')
