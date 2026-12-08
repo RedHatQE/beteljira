@@ -1,0 +1,39 @@
+site_name: beteljira
+site_url: https://redhatqe.github.io/beteljira/
+site_description: Record pytest test cases and test results in Jira (betelgeuse successor)
+repo_url: https://github.com/RedHatQE/beteljira
+repo_name: RedHatQE/beteljira
+copyright: GPL-3.0-or-later
+
+theme:
+  name: material
+  palette:
+    primary: deep orange
+  features:
+    - navigation.sections
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - toc
+  - tables
+  - admonition
+  - pymdownx.highlight
+  - pymdownx.superfences
+  - pymdownx.inlinehilite
+  - mkdocs-click
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Docstring reference: docstring-reference.md
+  - Profiles: profiles.md
+  - Authentication: authentication.md
+  - Upsert semantics: upsert-semantics.md
+  - Migrating from betelgeuse: migration-from-betelgeuse.md
+  - CLI reference: cli-reference.md
+  - "Recipe: RHELTEST": recipes/rheltest.md
+  - Development: development.md
+
+plugins:
+  - search

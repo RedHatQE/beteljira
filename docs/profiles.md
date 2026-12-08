@@ -1,0 +1,93 @@
+# Profiles
+
+A **profile** is a TOML file that tells beteljira how to map your docstrings
+into Jira issues. Everything site-specific lives in the profile — the core has
+no custom fields, issue types, or workflows hardwired.
+
+## Built-in profiles
+
+| Name | Target | Use |
+|---|---|---|
+| `basic` | Any Jira (Cloud or DC) | Tasks/Sub-tasks, standard fields only. Good starting point. |
+| `rheltest` | RHELTEST project | Red Hat's Test Case/Test Result issue types and custom fields. |
+
+Select one with `--profile rheltest`, or point at your own file with
+`--profile ./my-profile.toml`.
+
+## Annotated example
+
+```toml
+[project]
+key = "RHELTEST"
+test_case = "Test Case"       # issue type name (or numeric id: 10239)
+test_result = "Test Result"   # issue type name (or id: 10272)
+
+[lookup]
+field = "customfield_10591"   # JQL exact-match field used to find the Test Case
+from = "id"                   # docstring field holding the key value
+# For vanilla Jira: field = "labels", from = "id", label_prefix = "tc-"
+
+[case]
+summary = "{title}"
+description = "description"                  # docstring field -> ADF paragraph
+test_steps = "customfield_11498"             # wiki table of steps/expected results
+test_steps_format = "table"                  # wiki table; "text" = numbered text
+components = "casecomponent"                 # docstring field -> Jira components (comma/newline split)
+labels = ["caseautomation", "caseposneg"]    # docstring fields -> Jira labels (verbatim)
+assigned_team_field = "customfield_10606"    # AssignedTeam option field
+assigned_team_from = "subsystemteam"         # docstring field supplying the option value
+tier_field = "customfield_11499"             # Tier option; parsed from :tags: 'Tier 1'
+external_url_field = "customfield_10766"     # link to the old system (e.g. Polarion)
+external_url_from = "reference"
+automation_url_field = "customfield_10933"   # source URL
+automation_url_template = "{path}#{lineno}"
+
+[result]
+summary = "{classname}.{name}"               # {classname} = Class or module leaf, {name} = test name
+parameter_field = "customfield_11498"        # where "(p1, p2)" is written for parametrized runs
+compose_field = "customfield_11500"          # Compose Version
+fix_version_field = "fixVersions"            # standard field
+architecture_field = "customfield_10772"     # option
+component_version_field = "customfield_10742"
+labels_always = ["Automated"]                # always applied to created results
+link = "subtask"                             # v1: result is a subtask of the case
+description_template = "run_properties"      # built-in "Test Run Property" ADF table
+
+[transitions]
+pass = "3"          # numeric transition id, or a name like "Done"
+fail = "4"
+blocked = "5"
+
+[upsert]
+match = ["fixVersions", "customfield_10772", "customfield_11498"]  # dimensions identifying a result
+ignore_labels = ["CTC1", "CTC2", "CUT", "RC", "RCBaseline", "RCQualification", "0Day"]
+
+[links]
+tests = "Tests"
+blocks = "Blocks"
+```
+
+## Placeholders in templates
+
+Available in any `{...}` in templates:
+
+- Every docstring field (`{title}`, `{id}`, `{description}`, ...)
+- `{classname}` — pytest class or module leaf name
+- `{name}` — the test function name
+- `{signature}` — dotted `module.Class.test_method`
+- `{path}` / `{lineno}` — source location
+
+## Lookup strategies
+
+| Strategy | profile | Behavior |
+|---|---|---|
+| Custom field | `customfield_10591` | `cf[10591] = "<:id:>"` exact match (RHELTEST) |
+| Labels | `labels` + `label_prefix = "tc-"` | `labels = "tc-<:id:>"` exact match (vanilla Jira) |
+
+## Writing your own
+
+1. Start from `basic` and copy `examples/profiles/basic.toml`.
+2. Fill in your project key, issue type names/ids, and the fields your Jira uses.
+3. For option fields, the docstring value must match a defined option.
+4. Validate with `beteljira test-case create tests/ --profile my.toml --format json` —
+   inspect the payloads before ever passing `--execute`.
