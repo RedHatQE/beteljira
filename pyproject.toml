@@ -57,6 +57,7 @@ packages = ["src/beteljira"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+pythonpath = ["src"]
 
 [tool.ruff]
 target-version = "py310"
