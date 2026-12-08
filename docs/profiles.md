@@ -85,5 +85,5 @@ Available in any `{...}` in templates:
 1. Start from `basic` and copy `examples/profiles/basic.toml`.
 2. Fill in your project key, issue type names/ids, and the fields your Jira uses.
 3. For option fields, the docstring value must match a defined option.
-4. Validate with `beteljira test-case create tests/ --profile my.toml --format json` —
+4. Validate with `beteljira test-case tests/ --profile my.toml --format json` —
    inspect the payloads before ever passing `--execute`.

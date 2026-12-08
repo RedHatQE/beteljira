@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); semver.
 ### Added
 - Initial public release.
 - `beteljira validate` — docstring lint (required fields, unique `:id:`, `--strict` for unknown fields, `--format json` for CI).
-- `beteljira test-case create` — create/update Jira Test Case issues from betelgeuse-style docstrings (upsert; idempotent).
+- `beteljira test-case` — create/update Jira Test Case issues from betelgeuse-style docstrings (upsert; idempotent).
 - `beteljira test-run` — record jUnit results as Jira Test Result issues (upsert; one per fixVersion × architecture × parameters).
 - Profiles: `basic` (vanilla Jira — Task/Sub-task, standard fields, label lookup) and `rheltest` (Red Hat RHELTEST project).
 - Jira REST v3 client: Basic (email+API token), Bearer PAT, OAuth 2.0 client-credentials auth.
@@ -21,7 +21,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); semver.
 
 ### Fixed
 - Jira client: `search_jql` uses the live `/rest/api/3/search/jql` endpoint (the old `POST /rest/api/3/search` returns 410 Gone on Cloud) with `nextPageToken` pagination; `_sanitize_error_body` no longer crashes on non-dict JSON bodies; name-based transitions resolve to numeric ids via `GET /transitions` (Cloud rejects `{"transition": {"name": ...}}`).
-- Created Test Cases now carry the lookup key (`tc-<id>` label for basic, `customfield_10591` for rheltest), making `test-case create` idempotent on reruns.
+- Created Test Cases now carry the lookup key (`tc-<id>` label for basic, `customfield_10591` for rheltest), making `test-case` idempotent on reruns.
 - Lookup key lookups are JQL-escaped (`jql_escape`); ambiguous exact matches now raise instead of silently picking one.
 - Collector: `async def` tests are collected; a single unparseable file no longer aborts the run; `.venv`/`node_modules`/`tmp`/`build`/`dist` are skipped.
-- JSON output honors write failures (exits non-zero) in both `test-case create --execute` and `test-run --execute`.
+- JSON output honors write failures (exits non-zero) in both `test-case --execute` and `test-run --execute`.

@@ -33,7 +33,7 @@ $ beteljira validate integration-tests/
 ## 3. Create/update Test Cases (idempotent)
 
 ```console
-$ beteljira test-case create integration-tests/ --profile rheltest --execute
+$ beteljira test-case integration-tests/ --profile rheltest --execute
 ```
 
 Useful for the initial backfill (virt-who) and for gap-filling (rhc has ~93
@@ -93,7 +93,7 @@ combination instead of piling up subtasks.
 ## Troubleshooting
 
 - **"No matching Test Case found"** — the test's `:id:` isn't in
-  customfield_10591 on any RHELTEST Test Case. Run `test-case create --execute`
+  customfield_10591 on any RHELTEST Test Case. Run `test-case --execute`
   first (or check for placeholder IDs in the docstring).
 - **"HTTP 403"** — your bot account can't create issues in RHELTEST. Ask the
   working group to grant Create/Edit + transition permissions, same as the

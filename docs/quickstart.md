@@ -54,7 +54,7 @@ Exit code is 0 when clean, 1 when violations are found — ready for CI.
 ## 4. Dry-run everything against Jira
 
 ```console
-$ beteljira test-case create tests/
+$ beteljira test-case tests/
 DRY-RUN: no changes made to Jira
   WOULD CREATE tests/test_connect.py::test_connect_registers_host
   ...
@@ -75,7 +75,7 @@ DRY-RUN: no changes made to Jira
 $ export BETELJIRA_JIRA_URL=https://your-instance.atlassian.net
 $ export BETELJIRA_EMAIL=me@example.com
 $ export BETELJIRA_API_TOKEN=...
-$ beteljira test-case create tests/ --execute
+$ beteljira test-case tests/ --execute
 ```
 
 See [Authentication](authentication.md) for Data Center PATs and OAuth 2.0.

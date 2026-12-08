@@ -12,7 +12,7 @@ generic instead of Red Hat-specific.
 | Command | Purpose |
 |---|---|
 | `beteljira validate` | Lint test docstrings (required fields, unique `:id:`, no unknown fields with `--strict`). No Jira access needed. |
-| `beteljira test-case create` | Create or update Jira "Test Case" issues from docstrings (upsert — idempotent). |
+| `beteljira test-case` | Create or update Jira "Test Case" issues from docstrings (upsert — idempotent). |
 | `beteljira test-run` | Record jUnit results as Jira "Test Result" issues (upsert). |
 
 Everything is **dry-run by default**: nothing is written to Jira until you pass

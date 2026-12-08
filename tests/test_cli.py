@@ -59,9 +59,7 @@ def test_sample():
     assert True
 ''')
     runner = CliRunner()
-    result = runner.invoke(
-        main, ["test-case", "create", str(tmp_path), "--format", "json"]
-    )
+    result = runner.invoke(main, ["test-case", str(tmp_path), "--format", "json"])
     assert result.exit_code == 0
     import json
 
@@ -91,7 +89,6 @@ def test_sample():
         main,
         [
             "test-case",
-            "create",
             str(tmp_path),
             "--profile",
             "rheltest",
@@ -201,7 +198,7 @@ def test_sample():
         ),
     )
     runner = CliRunner()
-    result = runner.invoke(main, ["test-case", "create", str(tmp_path)])
+    result = runner.invoke(main, ["test-case", str(tmp_path)])
     assert result.exit_code == 0
     assert called == []
 
@@ -221,9 +218,7 @@ def test_sample():
     assert True
 ''')
     runner = CliRunner()
-    result = runner.invoke(
-        main, ["test-case", "create", str(tmp_path), "--format", "json"]
-    )
+    result = runner.invoke(main, ["test-case", str(tmp_path), "--format", "json"])
     import json
 
     payloads = json.loads(result.output)
@@ -262,6 +257,6 @@ def test_sample():
 
     runner = CliRunner()
     result = runner.invoke(
-        main, ["test-case", "create", str(tmp_path), "--format", "json", "--execute"]
+        main, ["test-case", str(tmp_path), "--format", "json", "--execute"]
     )
     assert result.exit_code == 1

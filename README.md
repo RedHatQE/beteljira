@@ -27,10 +27,10 @@ betelgeuse is unmaintained. **beteljira is its successor for Jira.**
 ```console
 $ pip install git+https://github.com/RedHatQE/beteljira.git
 $ beteljira validate tests/          # lint docstrings
-$ beteljira test-case create tests/  # dry-run: show what would be created/updated (default)
+$ beteljira test-case tests/  # dry-run: show what would be created/updated (default)
 $ pytest --junitxml=results.xml
 $ beteljira test-run results.xml tests/  # dry-run: show what results would be recorded
-$ beteljira test-case create tests/ --execute   # actually writes to Jira
+$ beteljira test-case tests/ --execute   # actually writes to Jira
 ```
 
 Dry-run by default; nothing is written to Jira until `--execute` is passed.

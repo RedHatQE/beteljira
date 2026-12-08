@@ -160,12 +160,7 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
         raise SystemExit(1)
 
 
-@main.group(name="test-case")
-def test_case_group() -> None:
-    """Manage Jira Test Cases for a pytest suite."""
-
-
-@test_case_group.command(name="create")
+@main.command(name="test-case")
 @click.argument(
     "source_path", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=True)
 )
@@ -206,7 +201,7 @@ def test_case_group() -> None:
     default=False,
     help="Write to Jira. Without this flag, only a dry-run is performed.",
 )
-def test_case_create(
+def test_case(
     source_path,
     profile_source,
     project_option,

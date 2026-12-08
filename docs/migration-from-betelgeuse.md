@@ -8,7 +8,7 @@ Polarion. The docstrings stay; the CI commands change.
 | betelgeuse | beteljira |
 |---|---|
 | `betelgeuse --config-module custom_betelgeuse_config test-case --dry-run tests/ PROJ out.xml` | `beteljira validate tests/` |
-| `betelgeuse test-case tests/ RHELSS test-cases.xml` | `beteljira test-case create tests/ --profile rheltest --execute` |
+| `betelgeuse test-case tests/ RHELSS test-cases.xml` | `beteljira test-case tests/ --profile rheltest --execute` |
 | `betelgeuse test-run junit.xml tests/ user PROJ out.xml --custom-fields … && curl … /import/xunit` | `beteljira test-run junit.xml tests/ --profile rheltest --execute` |
 
 Everything else betelgeuse did is either unsupported (XML generation,
