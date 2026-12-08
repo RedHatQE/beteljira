@@ -4,6 +4,14 @@
 import re
 
 
+def truncate_summary(text, limit=255):
+    """Truncate a Jira summary to `limit` chars (Jira's hard cap) with an ellipsis."""
+    text = str(text)
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1] + "…"
+
+
 class TemplateError(Exception):
     pass
 

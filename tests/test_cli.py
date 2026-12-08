@@ -176,3 +176,55 @@ def test_skipped():
     )
     assert result.exit_code == 0
     assert "SKIP" in result.output
+
+
+def test_dry_run_never_calls_client(monkeypatch, tmp_path):
+    """A dry-run must not touch Jira even if credentials are present."""
+    (tmp_path / "test_sample.py").write_text('''
+def test_sample():
+    """
+    :id: cccccccc-4444-4444-8444-cccccccccccc
+    :title: Sample
+    :description: x
+    :steps:
+        1. step
+    :expectedresults:
+        1. result
+    """
+    assert True
+''')
+    called = []
+    monkeypatch.setattr(
+        "beteljira.cli._client_or_die",
+        lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("client called during dry-run")
+        ),
+    )
+    runner = CliRunner()
+    result = runner.invoke(main, ["test-case", "create", str(tmp_path)])
+    assert result.exit_code == 0
+    assert called == []
+
+
+def test_test_case_json_output_valid_json(tmp_path):
+    (tmp_path / "test_sample.py").write_text('''
+def test_sample():
+    """
+    :id: dddddddd-5555-4555-8555-dddddddddddd
+    :title: JSON sample
+    :description: x
+    :steps:
+        1. step
+    :expectedresults:
+        1. result
+    """
+    assert True
+''')
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["test-case", "create", str(tmp_path), "--format", "json"]
+    )
+    import json
+
+    payloads = json.loads(result.output)
+    assert isinstance(payloads, list) and payloads

@@ -5,7 +5,12 @@ import re
 from dataclasses import dataclass, field
 
 from beteljira.adf import paragraph, table, text_document, text_node
-from beteljira.fields import docstring_context, render_template, split_list
+from beteljira.fields import (
+    docstring_context,
+    render_template,
+    split_list,
+    truncate_summary,
+)
 from beteljira.testcases import UpsertReport
 
 _FIX_VERSION_RE = re.compile(r"(?i)rhel-?(\d+)\.(\d+)")
@@ -65,7 +70,7 @@ def build_result_payload(item, profile, run):
     summary_context = dict(context)
     summary_context["params"] = params_text
     summary = render_template(profile.result_summary_template, summary_context).strip()
-    summary = (summary[:252] + "…") if len(summary) > 255 else summary
+    summary = truncate_summary(summary)
 
     fields = {}
     fields["summary"] = summary

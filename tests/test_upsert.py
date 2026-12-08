@@ -1,0 +1,369 @@
+"""Upsert correctness tests for Test Cases and Test Results."""
+
+import re
+
+import pytest
+
+from beteljira.collector import collect_tests, flatten_tests
+from beteljira.jiraclient import JiraClientError
+from beteljira.junit import JUnitOutcome
+from beteljira.profile import load_builtin_profile
+from beteljira.testcases import resolve_case_key, upsert_cases
+from beteljira.testresults import ResultItem, RunContext, upsert_results
+from tests.conftest import DOCSTRING_MODULE
+from tests.test_collector import write_module
+
+
+class FakeJira:
+    """Dict-backed fake implementing the client's API surface."""
+
+    def __init__(self):
+        self.issues = {}  # key -> {"key": ..., "fields": {...}}
+        self.next_id = 1000
+        self.created_keys = []
+        self.updated_keys = []
+        self.transition_calls = []
+        self.search_queries = []
+
+    def _next_key(self, project="ST"):
+        key = f"{project}-{self.next_id}"
+        self.next_id += 1
+        return key
+
+    def search_jql(self, jql, fields=None, max_results=100):
+        self.search_queries.append(jql)
+        match = re.search(r'"([^"]+)"', jql)
+        token = match.group(1) if match else None
+        hits = []
+        for key, issue in self.issues.items():
+            f = issue["fields"]
+            itype = f.get("issuetype", {}).get("name")
+            if "issuetype" in jql and itype not in jql:
+                continue
+            if token and (
+                f.get("customfield_10591") == token or token in (f.get("labels") or [])
+            ):
+                hits.append({"key": key, "fields": f})
+        return hits
+
+    def get_issue(self, key, fields=None):
+        return self.issues.get(key)
+
+    def create_issue(self, fields):
+        project = fields.get("project", {}).get("key", "ST")
+        key = self._next_key(project)
+        issue = {"key": key, "fields": dict(fields)}
+        parent_key = (fields.get("parent") or {}).get("key")
+        if parent_key and parent_key in self.issues:
+            stub = {
+                "key": key,
+                "fields": {
+                    "issuetype": dict(fields.get("issuetype", {})),
+                    "summary": fields.get("summary", ""),
+                    "status": {"name": "New"},
+                },
+            }
+            self.issues[parent_key]["fields"].setdefault("subtasks", []).append(stub)
+        self.issues[key] = issue
+        self.created_keys.append(key)
+        return key
+
+    def update_issue(self, key, fields):
+        self.issues[key]["fields"].update(fields)
+        self.updated_keys.append(key)
+
+    def transition_issue(self, key, transition_id):
+        self.transition_calls.append((key, str(transition_id)))
+
+    def get_transitions(self, key):
+        return [{"id": "31", "name": "Done"}, {"id": "11", "name": "New"}]
+
+    def add_label(self, key, label):
+        labels = self.issues[key]["fields"].setdefault("labels", [])
+        if label not in labels:
+            labels.append(label)
+
+
+def collect_all(tmp_path, content=DOCSTRING_MODULE):
+    write_module(tmp_path, "test_sample.py", content)
+    collected = collect_tests(str(tmp_path))
+    return flatten_tests(collected)
+
+
+def test_create_stamps_lookup_key_basic_profile(tmp_path):
+    profile = load_builtin_profile("basic")
+    profile.project = "ST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    report = upsert_cases(client, tests, profile, dry_run=False)
+    assert not report.failed
+    case_key = report.created[0][1]
+    labels = client.issues[case_key]["fields"]["labels"]
+    assert any(label.startswith("tc-") for label in labels)
+
+
+def test_create_stamps_lookup_key_rheltest_profile(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    report = upsert_cases(client, tests, profile, dry_run=False)
+    assert not report.failed
+    case_key = report.created[0][1]
+    assert (
+        client.issues[case_key]["fields"]["customfield_10591"] == tests[0].fields["id"]
+    )
+
+
+def test_upsert_cases_idempotent(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    first = upsert_cases(client, tests, profile, dry_run=False)
+    assert len(first.created) == len(tests)
+    second = upsert_cases(client, tests, profile, dry_run=False)
+    assert second.created == []
+    assert len(second.updated) == len(tests)
+
+
+def test_ambiguous_lookup_raises(tmp_path):
+    profile = load_builtin_profile("basic")
+    profile.project = "ST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    first = upsert_cases(client, tests, profile, dry_run=False)
+    assert not first.failed
+    # Manufacture a duplicate: clone the created issue under a new key
+    case_key = first.created[0][1]
+    dup = client.issues[case_key]
+    dup_key = client._next_key("ST")
+    client.issues[dup_key] = {"key": dup_key, "fields": dict(dup["fields"])}
+    with pytest.raises(JiraClientError):
+        resolve_case_key(client, tests[0], profile)
+
+
+def _item(test, outcome):
+    return ResultItem(test=test, outcome=outcome, case_key=None)
+
+
+def test_results_create_subtask_and_transition(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+    run = RunContext(
+        compose="RHEL-10.4-20261125.1",
+        architecture="x86_64",
+        test_cycle="CTC1",
+        labels=["FIPS_MODE"],
+    )
+    report = upsert_results(client, [item], profile, run, dry_run=False)
+    assert not report.failed
+    result_key = report.created[0][1]
+    result = client.issues[result_key]["fields"]
+    assert result["parent"] == {"key": case_key}
+    assert result["issuetype"]["name"] == "Test Result"
+    assert client.transition_calls == [(result_key, profile.transition_pass)]
+    assert "Automated" in result["labels"]
+    assert "FIPS_MODE" in result["labels"]
+
+
+def test_results_fail_routes_to_fail_transition(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="failure",
+        message="boom",
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+    report = upsert_results(
+        client, [item], profile, RunContext(compose="RHEL-10.4-1"), dry_run=False
+    )
+    assert client.transition_calls[-1] == (
+        report.created[0][1],
+        profile.transition_fail,
+    )
+
+
+def test_skipped_outcome_creates_no_result(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="skipped",
+        message="reason",
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+    before = list(client.created_keys)
+    report = upsert_results(
+        client, [item], profile, RunContext(compose="RHEL-10.4-1"), dry_run=False
+    )
+    assert report.created == []
+    assert client.created_keys == before  # nothing new created
+
+
+def test_existing_result_is_updated_not_duplicated(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    def run_once():
+        outcome = JUnitOutcome(
+            classname="x",
+            name="test_with_docstring",
+            base_id="x",
+            parameters=None,
+            status="passed",
+            message=None,
+            time=0.1,
+        )
+        item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+        return upsert_results(
+            client,
+            [item],
+            profile,
+            RunContext(
+                compose="RHEL-10.4-20261125.1",
+                architecture="x86_64",
+                test_cycle="CTC1",
+                labels=["FIPS_MODE"],
+            ),
+            dry_run=False,
+        )
+
+    first = run_once()
+    second = run_once()
+    assert first.created and not second.created
+    assert len(second.updated) == 1
+
+
+def test_cycle_labels_do_not_fork_results(tmp_path):
+    """Both CTC1 and RC are in ignore_labels: same fixVersion/arch/params = one result."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    def run(label):
+        outcome = JUnitOutcome(
+            classname="x",
+            name="test_with_docstring",
+            base_id="x",
+            parameters=None,
+            status="passed",
+            message=None,
+            time=0.1,
+        )
+        item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+        return upsert_results(
+            client,
+            [item],
+            profile,
+            RunContext(
+                compose="RHEL-10.4-20261125.1",
+                architecture="x86_64",
+                test_cycle=label,
+                labels=[label],
+            ),
+            dry_run=False,
+        )
+
+    first = run("CTC1")
+    second = run("RC")
+    assert first.created and second.updated and not second.created
+
+
+def test_labels_match_respects_ignore_labels(tmp_path):
+    """With 'labels' in upsert_match, ignore_labels are dropped from both sides."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    profile.upsert_match = ["fixVersions", "customfield_10772", "labels"]
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    def run(label):
+        outcome = JUnitOutcome(
+            classname="x",
+            name="test_with_docstring",
+            base_id="x",
+            parameters=None,
+            status="passed",
+            message=None,
+            time=0.1,
+        )
+        item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+        return upsert_results(
+            client,
+            [item],
+            profile,
+            RunContext(
+                compose="RHEL-10.4-20261125.1",
+                architecture="x86_64",
+                test_cycle=label,
+                labels=[label],
+            ),
+            dry_run=False,
+        )
+
+    first = run("CTC1")
+    second = run("RC")  # RC also ignored -> matches existing -> update
+    third = run("FIPS_MODE")  # FIPS_MODE not ignored -> new result
+    assert first.created
+    assert second.updated and not second.created
+    assert third.created
+
+
+def test_dry_run_makes_zero_jira_calls(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    upsert_cases(client, tests, profile, dry_run=True)
+    assert client.issues == {}
+    assert client.search_queries == []
+
+
+def test_rheltest_testcase_payload_is_valid(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    tests = collect_all(tmp_path)
+    from beteljira.testcases import build_case_payload
+
+    payload = build_case_payload(
+        tests[0], profile, automation_script_format="x/{path}#{lineno}"
+    )
+    assert payload["issuetype"] == {"name": "Test Case"}
+    assert payload["components"] == [{"name": "my-component"}]

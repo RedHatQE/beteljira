@@ -266,17 +266,32 @@ class JiraClient:
     # ------------------------------------------------------------------
 
     def search_jql(self, jql, fields=None, max_results=100):
-        """Run a JQL search. Returns the raw 'issues' list."""
-        result = self._request(
-            "POST",
-            "search",
-            json_body={
+        """Run a JQL query. Returns list of issue dicts.
+
+        Jira Cloud removed the legacy `POST /rest/api/3/search` endpoint
+        (410 Gone). The replacement is `POST /rest/api/3/search/jql`, which
+        paginates via `nextPageToken`.
+        """
+        issues = []
+        remaining = max_results
+        token = None
+        while remaining > 0:
+            body = {
                 "jql": jql,
                 "fields": fields or ["*all"],
-                "maxResults": max_results,
-            },
-        )
-        return result.get("issues", []) if result else []
+                "maxResults": min(remaining, 100),
+            }
+            if token:
+                body["nextPageToken"] = token
+            result = self._request("POST", "search/jql", json_body=body)
+            if not result:
+                break
+            issues.extend(result.get("issues", []))
+            token = result.get("nextPageToken")
+            remaining = max_results - len(issues)
+            if not token:
+                break
+        return issues
 
     def get_issue(self, key, fields=None):
         query = ",".join(fields) if fields else None
@@ -298,12 +313,23 @@ class JiraClient:
             "PUT", f"issue/{key}", json_body={"fields": fields}, mutating=True
         )
 
+    def _resolve_transition_id(self, key, transition):
+        """Resolve a transition name to its numeric id. Jira Cloud only accepts ids."""
+        transitions = self.get_transitions(key)
+        target = str(transition).strip().lower()
+        for entry in transitions:
+            if str(entry.get("name", "")).strip().lower() == target:
+                return str(entry["id"])
+        available = ", ".join(sorted(str(t.get("name", "")) for t in transitions))
+        raise JiraClientError(
+            f"No transition named {transition!r} on issue {key}. Available: {available or '(none)'}"
+        )
+
     def transition_issue(self, key, transition_id):
-        if str(transition_id).isdigit():
-            body = {"transition": {"id": str(transition_id)}}
-        else:
-            # Profiles may name transitions (e.g. "Done") instead of numeric ids
-            body = {"transition": {"name": str(transition_id)}}
+        tid = str(transition_id)
+        if not tid.isdigit():
+            tid = self._resolve_transition_id(key, tid)
+        body = {"transition": {"id": tid}}
         self._request("POST", f"issue/{key}/transitions", json_body=body, mutating=True)
 
     def get_transitions(self, key):
@@ -378,3 +404,8 @@ def client_from_env(env=None):
             "BETELJIRA_TOKEN (DC PAT), or BETELJIRA_OAUTH_CLIENT_ID+BETELJIRA_OAUTH_CLIENT_SECRET (OAuth 2.0)"
         )
     return JiraClient(url, auth, api_version=api_version)
+
+
+def jql_escape(value):
+    """Escape a string for use inside a double-quoted JQL string literal."""
+    return str(value).replace("\\", "\\\\").replace('"', '\\"')

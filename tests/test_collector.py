@@ -73,3 +73,45 @@ def test_junit_id_uses_forward_slashes(tmp_path):
     # In the temp dir the path is absolute; the junit_id must have no backslashes
     for test in tests:
         assert "\\" not in test.junit_id
+
+
+def test_async_test_functions_are_collected(tmp_path):
+    write_module(
+        tmp_path,
+        "test_async.py",
+        '''
+async def test_async():
+    """
+    :id: aaaaaaaa-4444-4444-8444-aaaaaaaaaaaa
+    :title: Async test
+    :description: x
+    :steps:
+        1. step
+    :expectedresults:
+        1. result
+    """
+    assert True
+''',
+    )
+    collected = collect_tests(str(tmp_path))
+    tests = flatten_tests(collected)
+    assert [test.name for test in tests] == ["test_async"]
+
+
+def test_syntax_error_file_does_not_abort(tmp_path):
+    write_module(tmp_path, "test_ok.py", DOCSTRING_MODULE)
+    (tmp_path / "test_broken.py").write_text("def test_broken(:\n    pass\n")
+    collected = collect_tests(str(tmp_path))
+    tests = flatten_tests(collected)
+    names = {test.name for test in tests}
+    assert "test_with_docstring" in names  # good files still collected
+
+
+def test_default_ignore_dirs_not_traversed(tmp_path):
+    venv = tmp_path / ".venv" / "lib"
+    venv.mkdir(parents=True)
+    (venv / "test_phantom.py").write_text(DOCSTRING_MODULE)
+    write_module(tmp_path, "test_real.py", DOCSTRING_MODULE)
+    collected = collect_tests(str(tmp_path))
+    tests = flatten_tests(collected)
+    assert all(".venv" not in test.module for test in tests)

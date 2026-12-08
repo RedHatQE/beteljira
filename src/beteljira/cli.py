@@ -238,6 +238,8 @@ def test_case_create(
             for t in tests
         ]
         click.echo(json.dumps(payloads, indent=2))
+        if not report.ok:
+            raise SystemExit(1)
         return
 
     _print_report(report, dry_run=not execute)

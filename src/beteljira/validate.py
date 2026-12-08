@@ -99,7 +99,12 @@ def validate_source(
     * ``:id:`` values are unique within the suite
     * (strict) no unknown fields are used
     """
-    collected = collect_tests(source_path, ignore_paths=ignore_paths)
+    errors = []
+
+    def on_error(module_path, exc):
+        errors.append(Violation(module_path, 0, module_path, f"could not parse: {exc}"))
+
+    collected = collect_tests(source_path, ignore_paths=ignore_paths, on_error=on_error)
     tests = flatten_tests(collected)
 
     violations = []
@@ -132,7 +137,7 @@ def validate_source(
                 if name not in KNOWN_FIELDS:
                     emit(f"unknown field :{name}:")
 
-    return ValidationReport(violations=violations)
+    return ValidationReport(violations=[*errors, *violations])
 
 
 def format_report_text(report):

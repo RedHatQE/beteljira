@@ -9,8 +9,10 @@ from beteljira.fields import (
     parse_tier,
     render_template,
     split_list,
+    truncate_summary,
     wiki_table,
 )
+from beteljira.jiraclient import JiraClientError, jql_escape
 from beteljira.parser import pair_steps
 
 
@@ -39,10 +41,12 @@ def build_case_payload(test, profile, *, automation_script_format="{path}#{linen
     fields = {}
 
     summary = " ".join(render_template(profile.case_summary_template, context).split())
-    fields["summary"] = summary[:255]
+    fields["summary"] = truncate_summary(summary)
 
     description_value = context.get(profile.case_description_field)
     if description_value:
+        if isinstance(description_value, list):
+            description_value = "\n".join(str(item) for item in description_value)
         fields["description"] = plain_text_document(str(description_value))
 
     steps_text_field = profile.case_test_steps_field
@@ -106,19 +110,44 @@ def build_case_payload(test, profile, *, automation_script_format="{path}#{linen
     return fields
 
 
+def _persist_lookup_key(fields, test, profile):
+    """Stamp the created issue with the lookup value so future runs find it."""
+    context = docstring_context(test)
+    value = context.get(profile.lookup_from)
+    if not value:
+        return
+    if profile.lookup_field == "labels":
+        labels = list(
+            dict.fromkeys(
+                [*fields.get("labels", []), profile.lookup_label_prefix + str(value)]
+            )
+        )
+        fields["labels"] = labels
+    else:
+        fields[profile.lookup_field] = str(value)
+
+
 def resolve_case_key(client, test, profile):
     """Find the Jira Test Case key for a collected test, or None."""
     context = docstring_context(test)
     key_value = context.get(profile.lookup_from)
     if not key_value:
         return None
+    type_name = profile.case_type.name or profile.case_type.id
+    escaped = jql_escape(key_value)
     if profile.lookup_field == "labels":
-        jql = f'labels = "{profile.lookup_label_prefix}{key_value}" AND issuetype = "{profile.case_type.name}"'
+        jql = f'labels = "{profile.lookup_label_prefix}{escaped}" AND issuetype = "{jql_escape(type_name)}"'
     elif profile.lookup_field.startswith("customfield_"):
-        jql = f'{profile.lookup_field} = "{key_value}" AND issuetype = "{profile.case_type.name}"'
+        jql = f'{jql_escape(profile.lookup_field)} = "{escaped}" AND issuetype = "{jql_escape(type_name)}"'
     else:
-        jql = f'"{profile.lookup_field}" ~ "{key_value}" AND issuetype = "{profile.case_type.name}"'
-    issues = client.search_jql(jql, fields=["id", "key"], max_results=2)
+        jql = f'"{jql_escape(profile.lookup_field)}" ~ "{escaped}" AND issuetype = "{jql_escape(type_name)}"'
+    issues = client.search_jql(jql, fields=["id", "key"], max_results=5)
+    if len(issues) > 1:
+        keys = ", ".join(str(i.get("key")) for i in issues)
+        raise JiraClientError(
+            f"Ambiguous Test Case lookup for :id: {key_value!r}: matched {len(issues)} issues ({keys}). "
+            "Fix duplicate :id: values or disambiguate in Jira."
+        )
     if issues:
         return issues[0].get("key")
     return None
@@ -148,6 +177,7 @@ def upsert_cases(
                 client.update_issue(key, fields)
                 report.updated.append((test, key))
             else:
+                _persist_lookup_key(fields, test, profile)
                 fields["project"] = {"key": profile.project}
                 key = client.create_issue(fields)
                 report.created.append((test, key))

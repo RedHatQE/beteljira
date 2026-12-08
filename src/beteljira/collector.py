@@ -25,6 +25,28 @@ from beteljira.parser import parse_docstring, parse_markers
 
 TEST_FILE_PATTERNS = ("test_*.py", "*_test.py")
 
+# Directories never worth traversing when collecting a suite.
+DEFAULT_IGNORE_DIRS = frozenset(
+    {
+        ".venv",
+        "venv",
+        "env",
+        "node_modules",
+        "tmp",
+        "build",
+        "dist",
+        "__pycache__",
+        ".git",
+        ".tox",
+        ".eggs",
+        "site-packages",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".mypy_cache",
+        ".cache",
+    }
+)
+
 
 @dataclass
 class TestItem:
@@ -155,24 +177,32 @@ def _collect_module(
             col_offset=function_def.col_offset,
         )
 
+    def test_function(node):
+        return isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+
     for class_def in class_nodes:
         class_docstring = ast.get_docstring(class_def) or ""
         class_decorators = _unparse_decorators(class_def.decorator_list)
         for node in class_def.body:
-            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+            if test_function(node) and node.name.startswith("test_"):
                 tests.append(
                     build_item(node, class_def.name, class_docstring, class_decorators)
                 )
 
     for node in module_level_functions:
-        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+        if test_function(node) and node.name.startswith("test_"):
             tests.append(build_item(node))
 
     return tests
 
 
-def collect_tests(path, ignore_paths=None):
-    """Collect all tests under a path into an OrderedDict module -> [TestItem]."""
+def collect_tests(path, ignore_paths=None, on_error=None):
+    """Collect all tests under a path into an OrderedDict module -> [TestItem].
+
+    ``on_error``: optional callable ``on_error(module_path, exc)`` invoked when a
+    module cannot be parsed; the module is skipped instead of aborting the run.
+    Files and directories matching DEFAULT_IGNORE_DIRS are never traversed.
+    """
     ignore_paths = ignore_paths or []
     path = os.path.normpath(path)
 
@@ -180,7 +210,8 @@ def collect_tests(path, ignore_paths=None):
         module_paths = [path] if is_test_module(path) else []
     else:
         module_paths = []
-        for dirpath, _dirnames, filenames in os.walk(path):
+        for dirpath, dirnames, filenames in os.walk(path):
+            dirnames[:] = [d for d in dirnames if d not in DEFAULT_IGNORE_DIRS]
             for filename in filenames:
                 full = os.path.join(dirpath, filename)
                 if full in ignore_paths:
@@ -190,14 +221,28 @@ def collect_tests(path, ignore_paths=None):
 
     collected = OrderedDict()
     for module_path in module_paths:
-        with open(module_path, encoding="utf-8") as handle:
-            tree = ast.parse(handle.read())
+        try:
+            with open(module_path, encoding="utf-8") as handle:
+                tree = ast.parse(handle.read())
+        except (SyntaxError, UnicodeDecodeError, ValueError) as exc:
+            if on_error is not None:
+                on_error(module_path, exc)
+            else:
+                import sys
+
+                print(
+                    f"beteljira: skipping unparseable file {module_path}: {exc}",
+                    file=sys.stderr,
+                )
+            continue
 
         module_docstring = ast.get_docstring(tree) or ""
         module_markers = _module_markers(tree)
         class_nodes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
         module_level_functions = [
-            node for node in tree.body if isinstance(node, ast.FunctionDef)
+            node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]
 
         tests = _collect_module(
