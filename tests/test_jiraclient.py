@@ -174,3 +174,129 @@ def test_client_from_env_basic_auth():
 
 def test_jql_escape_quotes_and_backslashes():
     assert jql_escape('a"b\\c') == 'a\\"b\\\\c'
+
+
+class _StubResponse:
+    def __init__(self, payload, status=200):
+        self._payload = payload
+        self.status_code = status
+        self.content = b"x" if payload else b""
+        self.ok = status < 400
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if not self.ok:
+            raise Exception(f"HTTP {self.status_code}")
+
+
+class _StubSession:
+    """Records calls and returns canned responses in order."""
+
+    def __init__(self):
+        self.calls = []
+
+    def get(self, url, **kwargs):
+        self.calls.append(("GET", url, kwargs))
+        if url.endswith("/_edge/tenant_info"):
+            return _StubResponse({"cloudId": "cloud-123"})
+        if "myself" in url:
+            return _StubResponse({"accountId": "x"})
+        return _StubResponse({}, 404)
+
+    def post(self, url, **kwargs):
+        self.calls.append(("POST", url, kwargs))
+        return _StubResponse(
+            {"access_token": "tok-abc", "expires_in": 3600, "token_type": "Bearer"}
+        )
+
+    def request(self, method, url, **kwargs):
+        self.calls.append((method, url, kwargs))
+        if url.endswith("/_edge/tenant_info"):
+            return _StubResponse({"cloudId": "cloud-123"})
+        if url == "https://auth.atlassian.com/oauth/token":
+            return _StubResponse(
+                {"access_token": "tok-abc", "expires_in": 3600, "token_type": "Bearer"}
+            )
+        if "/rest/api/3/myself" in url:
+            return _StubResponse({"accountId": "x"})
+        if "/rest/api/3/issue/CCT-1" in url:
+            return _StubResponse({"key": "CCT-1"})
+        return _StubResponse({}, 404)
+
+    def close(self):
+        pass
+
+
+def test_oauth2_client_credentials_flow():
+    """OAuth client-credentials: token exchange + tenant_info discovery."""
+    from beteljira.jiraclient import JiraClient
+
+    client = JiraClient(
+        "https://example.atlassian.net",
+        {
+            "mode": "oauth2_client_credentials",
+            "client_id": "ci",
+            "client_secret": "cs",
+            "cloud_id": None,
+        },
+        oauth_token_url="https://auth.atlassian.com/oauth/token",
+    )
+    session = _StubSession()
+    client.session = session
+    result = client._request("GET", "myself")
+    assert result == {"accountId": "x"}
+
+    # token exchange happened once, against auth.atlassian.com
+    token_calls = [
+        c for c in session.calls if c[1] == "https://auth.atlassian.com/oauth/token"
+    ]
+    assert len(token_calls) == 1
+    # tenant discovery happened once against the base url
+    tenant_calls = [c for c in session.calls if c[1].endswith("/_edge/tenant_info")]
+    assert len(tenant_calls) == 1
+    # the actual API call went to api.atlassian.com/ex/jira/cloud-123
+    api_calls = [c for c in session.calls if "/rest/api/3/myself" in c[1]]
+    assert api_calls and "api.atlassian.com/ex/jira/cloud-123" in api_calls[0][1]
+
+
+def test_oauth2_token_cached():
+    """The OAuth token is cached and refreshed only when near expiry."""
+    from beteljira.jiraclient import JiraClient
+
+    client = JiraClient(
+        "https://example.atlassian.net",
+        {
+            "mode": "oauth2_client_credentials",
+            "client_id": "ci",
+            "client_secret": "cs",
+            "cloud_id": None,
+        },
+        oauth_token_url="https://auth.atlassian.com/oauth/token",
+    )
+    session = _StubSession()
+    client.session = session
+    client._request("GET", "myself")
+    client._request("GET", "issue/CCT-1")
+    token_calls = [
+        c for c in session.calls if c[1] == "https://auth.atlassian.com/oauth/token"
+    ]
+    assert len(token_calls) == 1  # cached across calls
+
+
+def test_oauth2_missing_credentials_raises(httpserver):
+    from beteljira.jiraclient import JiraClient, JiraConfigurationError
+
+    with pytest.raises(JiraConfigurationError):
+        JiraClient(
+            "https://example.atlassian.net",
+            {"mode": "oauth2_client_credentials", "client_id": "", "client_secret": ""},
+        )
+
+
+def test_unknown_auth_mode_raises():
+    from beteljira.jiraclient import JiraClient, JiraConfigurationError
+
+    with pytest.raises(JiraConfigurationError):
+        JiraClient("https://example.atlassian.net", {"mode": "kerberos"})

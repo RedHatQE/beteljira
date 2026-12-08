@@ -224,7 +224,7 @@ def collect_tests(path, ignore_paths=None, on_error=None):
         try:
             with open(module_path, encoding="utf-8") as handle:
                 tree = ast.parse(handle.read())
-        except (SyntaxError, UnicodeDecodeError, ValueError) as exc:
+        except (SyntaxError, UnicodeDecodeError, ValueError, OSError) as exc:
             if on_error is not None:
                 on_error(module_path, exc)
             else:

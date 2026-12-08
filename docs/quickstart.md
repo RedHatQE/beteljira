@@ -44,9 +44,11 @@ def test_connect_registers_host():
 
 ```console
 $ beteljira validate tests/
-tests/test_connect.py:131: test_connect_with_nonexistent_template: missing required field :description:
+tests/test_connect.py:131: test_connect_with_nonexistent_template: missing required field :title:
 ```
 
+Beteljira requires `:id:` and `:title:` by default; opt into the full field set
+(`--require id,title,description,steps,expectedresults`) for stricter checks.
 Exit code is 0 when clean, 1 when violations are found — ready for CI.
 
 ## 4. Dry-run everything against Jira

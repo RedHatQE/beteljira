@@ -48,7 +48,14 @@ def docstring_context(test):
     fields = dict(test.fields)
     fields.setdefault("name", test.name)
     fields.setdefault("module", test.module)
-    module_leaf = test.module.replace("/", ".").removesuffix(".py").split(".")[-1]
+    import os
+
+    module_leaf = (
+        test.module.replace(os.sep, ".")
+        .replace("/", ".")
+        .removesuffix(".py")
+        .split(".")[-1]
+    )
     fields.setdefault("classname", test.parent_class or module_leaf)
     fields.setdefault(
         "signature",

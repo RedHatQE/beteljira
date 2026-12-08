@@ -50,9 +50,10 @@ For `beteljira validate` and CI, the following are required by default:
 
 - `:id:`, `:title:`
 
-Override with `--require FIELD` (repeatable), or pass no `--require`
-to use the defaults. Betelgeuse-parity suites can opt in with
-`--require id,title,description,steps,expectedresults`.
+Override with `--require FIELD` (repeatable, comma-separated values also
+accepted), or pass no `--require` to use the defaults. Opt into the strict set
+with `--require id,title,description,steps,expectedresults` or
+`--require id --require title --require description --require steps --require expectedresults`.
 
 Unknown fields are ignored by default (with a warning under `--strict` they
 become errors).

@@ -71,6 +71,10 @@ def _sanitize_error_body(response):
     except ValueError:
         text = response.text or ""
         return text[:_MAX_ERROR_MESSAGE_LENGTH].strip()
+    if not isinstance(data, dict):
+        return (
+            str(data)[:_MAX_ERROR_MESSAGE_LENGTH].strip() or "(unreadable error body)"
+        )
     parts = []
     for message in data.get("errorMessages", []) or []:
         parts.append(str(message))
@@ -148,10 +152,9 @@ class JiraClient:
                 raise JiraConfigurationError(
                     "client_id and client_secret are required for oauth2_client_credentials auth"
                 )
-            if not self.oauth_cloud_name and not self.auth.get("cloud_id"):
-                raise JiraConfigurationError(
-                    "cloud_id (or an oauth server url) is required for oauth2_client_credentials auth"
-                )
+            if not self.auth.get("cloud_id") and self.oauth_cloud_name:
+                self._api_base = None
+            # cloud_id is optional: when absent, discovered via /tenant_info at first use
             self._oauth_client_id = client_id
             self._oauth_client_secret = client_secret
             self._cloud_id = self.auth.get("cloud_id")
@@ -275,7 +278,9 @@ class JiraClient:
         issues = []
         remaining = max_results
         token = None
-        while remaining > 0:
+        pages = 0
+        while remaining > 0 and pages < 50:
+            pages += 1
             body = {
                 "jql": jql,
                 "fields": fields or ["*all"],
@@ -291,6 +296,8 @@ class JiraClient:
             remaining = max_results - len(issues)
             if not token:
                 break
+            if not result.get("issues"):
+                break  # defensive: never trust an endless server-driven loop
         return issues
 
     def get_issue(self, key, fields=None):

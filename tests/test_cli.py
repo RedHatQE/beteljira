@@ -228,3 +228,40 @@ def test_sample():
 
     payloads = json.loads(result.output)
     assert isinstance(payloads, list) and payloads
+
+
+def test_test_case_json_mode_exits_nonzero_on_failure(monkeypatch, tmp_path):
+    """A failing upsert under --execute --format json must exit 1."""
+    (tmp_path / "test_sample.py").write_text('''
+def test_sample():
+    """
+    :id: eeeeeeee-6666-4666-8666-eeeeeeeeeeee
+    :title: Sample
+    :description: x
+    :steps:
+        1. step
+    :expectedresults:
+        1. result
+    """
+    assert True
+''')
+
+    class FailingReport:
+        created = []
+        updated = []
+        skipped = []
+        failed = [("x", "boom")]
+        dry_run = False
+
+        @property
+        def ok(self):
+            return False
+
+    monkeypatch.setattr("beteljira.cli.upsert_cases", lambda *a, **k: FailingReport())
+    monkeypatch.setattr("beteljira.cli._client_or_die", lambda *a, **k: object())
+
+    runner = CliRunner()
+    result = runner.invoke(
+        main, ["test-case", "create", str(tmp_path), "--format", "json", "--execute"]
+    )
+    assert result.exit_code == 1

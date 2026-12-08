@@ -16,4 +16,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); semver.
 - Dry-run by default everywhere; `--execute` required to write.
 
 ### Changed
-- **Parser is drop-in compatible** with betelgeuse's docstring grammar, with fixes: single-paragraph fields with leading inline markup no longer evaluate to `None`; empty fields normalize to `''`; files read as UTF-8.
+- **Parser is drop-in compatible** with betelgeuse's docstring grammar, with fixes: single-paragraph fields with leading inline markup no longer evaluate to `None`; empty fields normalize to `''`; files read as UTF-8; wrapped paragraph lines join with single spaces.
+- **`validate`'s default required fields are now `id` and `title`** (previously the CCT-tuned `id, title, description, steps, expectedresults`). Pass `--require` (repeatable / comma-separated) to re-enable stricter checks.
+
+### Fixed
+- Jira client: `search_jql` uses the live `/rest/api/3/search/jql` endpoint (the old `POST /rest/api/3/search` returns 410 Gone on Cloud) with `nextPageToken` pagination; `_sanitize_error_body` no longer crashes on non-dict JSON bodies; name-based transitions resolve to numeric ids via `GET /transitions` (Cloud rejects `{"transition": {"name": ...}}`).
+- Created Test Cases now carry the lookup key (`tc-<id>` label for basic, `customfield_10591` for rheltest), making `test-case create` idempotent on reruns.
+- Lookup key lookups are JQL-escaped (`jql_escape`); ambiguous exact matches now raise instead of silently picking one.
+- Collector: `async def` tests are collected; a single unparseable file no longer aborts the run; `.venv`/`node_modules`/`tmp`/`build`/`dist` are skipped.
+- JSON output honors write failures (exits non-zero) in both `test-case create --execute` and `test-run --execute`.

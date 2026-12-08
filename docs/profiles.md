@@ -56,15 +56,11 @@ description_template = "run_properties"      # built-in "Test Run Property" ADF 
 [transitions]
 pass = "3"          # numeric transition id, or a name like "Done"
 fail = "4"
-blocked = "5"
 
 [upsert]
 match = ["fixVersions", "customfield_10772", "customfield_11498"]  # dimensions identifying a result
 ignore_labels = ["CTC1", "CTC2", "CUT", "RC", "RCBaseline", "RCQualification", "0Day"]
 
-[links]
-tests = "Tests"
-blocks = "Blocks"
 ```
 
 ## Placeholders in templates

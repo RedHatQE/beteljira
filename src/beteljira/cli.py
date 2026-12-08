@@ -126,7 +126,15 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     """Validate docstrings in a pytest suite (no Jira access needed)."""
     from beteljira.validate import validate_source as _validate
 
-    required = tuple(requirements) if requirements else DEFAULT_REQUIRED_FIELDS
+    if requirements:
+        required = tuple(
+            field.strip()
+            for req in requirements
+            for field in req.split(",")
+            if field.strip()
+        )
+    else:
+        required = DEFAULT_REQUIRED_FIELDS
     violations = []
     for path in source_path:
         report = _validate(
@@ -408,17 +416,6 @@ def test_run(
             err=True,
         )
 
-    if output_format == "json" and not execute:
-        payloads = []
-        for outcome, test in matched:
-            if outcome.status == "skipped":
-                continue
-            item = ResultItem(test=test, outcome=outcome)
-            item.case_key = "(unresolved)"
-            payloads.append(build_result_payload(item, profile, run))
-        click.echo(json.dumps(payloads, indent=2))
-        return
-
     client = None
     if execute or resolve:
         client = _client_or_die(jira_url)
@@ -438,6 +435,21 @@ def test_run(
     finally:
         if client is not None:
             client.close()
+
+    if output_format == "json":
+        payloads = [
+            build_result_payload(item, profile, run)
+            for item in items
+            if item.outcome.status != "skipped"
+        ]
+        click.echo(
+            json.dumps(
+                {"execute": execute, "ok": report.ok, "payloads": payloads}, indent=2
+            )
+        )
+        if not report.ok:
+            raise SystemExit(1)
+        return
 
     _print_report(report, dry_run=not execute)
     if not report.ok:
