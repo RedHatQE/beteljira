@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 
 from beteljira.parser import parse_docstring, parse_markers
 
-TEST_FILE_PATTERNS = ('test_*.py', '*_test.py')
+TEST_FILE_PATTERNS = ("test_*.py", "*_test.py")
 
 
 @dataclass
@@ -55,7 +55,7 @@ def _module_markers(module_tree):
         if not isinstance(node, ast.Assign):
             continue
         for target in node.targets:
-            if not (isinstance(target, ast.Name) and target.id == 'pytestmark'):
+            if not (isinstance(target, ast.Name) and target.id == "pytestmark"):
                 continue
             value = node.value
             if isinstance(value, ast.Attribute):
@@ -68,7 +68,7 @@ def _module_markers(module_tree):
 
 
 def _function_source_docstring(node):
-    return ast.get_docstring(node) or ''
+    return ast.get_docstring(node) or ""
 
 
 def _unparse_decorators(decorator_list):
@@ -77,62 +77,70 @@ def _unparse_decorators(decorator_list):
         try:
             rendered.append(ast.unparse(dec))
         except Exception:
-            rendered.append('')
+            rendered.append("")
     return rendered
 
 
 def _package_init_docstring(module_path):
     package_dir = os.path.dirname(module_path)
-    init_path = os.path.join(package_dir, '__init__.py')
+    init_path = os.path.join(package_dir, "__init__.py")
     if not os.path.exists(init_path):
-        return ''
+        return ""
     try:
-        with open(init_path, encoding='utf-8') as handle:
-            return ast.get_docstring(ast.parse(handle.read())) or ''
+        with open(init_path, encoding="utf-8") as handle:
+            return ast.get_docstring(ast.parse(handle.read())) or ""
     except (OSError, SyntaxError, UnicodeDecodeError):
-        return ''
+        return ""
 
 
 def _junit_id(testmodule, name, parent_class=None):
-    dotted = testmodule.replace(os.sep, '.')
-    if dotted.endswith('.py'):
+    dotted = testmodule.replace(os.sep, ".")
+    if dotted.endswith(".py"):
         dotted = dotted[:-3]
     parts = [dotted]
     if parent_class:
         parts.append(parent_class)
     parts.append(name)
-    return '.'.join(parts)
+    return ".".join(parts)
 
 
-def _build_fields(pkginit_docstring, module_docstring, class_docstring,
-                  function_docstring):
+def _build_fields(
+    pkginit_docstring, module_docstring, class_docstring, function_docstring
+):
     fields = {}
-    for docstring in (pkginit_docstring, module_docstring, class_docstring,
-                      function_docstring):
+    for docstring in (
+        pkginit_docstring,
+        module_docstring,
+        class_docstring,
+        function_docstring,
+    ):
         if docstring:
             fields.update(parse_docstring(docstring))
     return fields
 
 
-def _collect_module(path, module_docstring, module_markers, class_nodes,
-                    module_level_functions):
+def _collect_module(
+    path, module_docstring, module_markers, class_nodes, module_level_functions
+):
     tests = []
     pkginit_docstring = _package_init_docstring(path)
 
-    def build_item(function_def, parent_class=None, class_docstring='',
-                   class_decorators=None):
+    def build_item(
+        function_def, parent_class=None, class_docstring="", class_decorators=None
+    ):
         class_decorators = class_decorators or []
         docstring = _function_source_docstring(function_def)
 
-        fields = _build_fields(pkginit_docstring, module_docstring,
-                               class_docstring, docstring)
+        fields = _build_fields(
+            pkginit_docstring, module_docstring, class_docstring, docstring
+        )
         module_dec = module_markers
         fn_dec = _unparse_decorators(function_def.decorator_list)
         cls_dec = list(class_decorators)
-        fields['markers'] = parse_markers([module_dec, cls_dec, fn_dec])
+        fields["markers"] = parse_markers([module_dec, cls_dec, fn_dec])
 
         junit_id = _junit_id(path, function_def.name, parent_class)
-        fields.setdefault('id', junit_id)
+        fields.setdefault("id", junit_id)
 
         return TestItem(
             name=function_def.name,
@@ -148,15 +156,16 @@ def _collect_module(path, module_docstring, module_markers, class_nodes,
         )
 
     for class_def in class_nodes:
-        class_docstring = ast.get_docstring(class_def) or ''
+        class_docstring = ast.get_docstring(class_def) or ""
         class_decorators = _unparse_decorators(class_def.decorator_list)
         for node in class_def.body:
-            if isinstance(node, ast.FunctionDef) and node.name.startswith('test_'):
-                tests.append(build_item(node, class_def.name, class_docstring,
-                                        class_decorators))
+            if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+                tests.append(
+                    build_item(node, class_def.name, class_docstring, class_decorators)
+                )
 
     for node in module_level_functions:
-        if isinstance(node, ast.FunctionDef) and node.name.startswith('test_'):
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
             tests.append(build_item(node))
 
     return tests
@@ -181,17 +190,23 @@ def collect_tests(path, ignore_paths=None):
 
     collected = OrderedDict()
     for module_path in module_paths:
-        with open(module_path, encoding='utf-8') as handle:
+        with open(module_path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
 
-        module_docstring = ast.get_docstring(tree) or ''
+        module_docstring = ast.get_docstring(tree) or ""
         module_markers = _module_markers(tree)
         class_nodes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
-        module_level_functions = [node for node in tree.body
-                                  if isinstance(node, ast.FunctionDef)]
+        module_level_functions = [
+            node for node in tree.body if isinstance(node, ast.FunctionDef)
+        ]
 
-        tests = _collect_module(module_path, module_docstring, module_markers,
-                                class_nodes, module_level_functions)
+        tests = _collect_module(
+            module_path,
+            module_docstring,
+            module_markers,
+            class_nodes,
+            module_level_functions,
+        )
         if tests:
             collected[module_path] = tests
 

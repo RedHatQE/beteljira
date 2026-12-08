@@ -24,14 +24,14 @@ custom parser behind this module's API.
 
 import re
 
-FIELD_RE = re.compile(r'^:([A-Za-z0-9_.-]+):[ \t]*(.*)$')
-LIST_ITEM_RE = re.compile(r'^\s*(?:\d+[.)]|#[.)]?|[-*+])\s+(.*)$')
+FIELD_RE = re.compile(r"^:([A-Za-z0-9_.-]+):[ \t]*(.*)$")
+LIST_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|#[.)]?|[-*+])\s+(.*)$")
 _EMPHASIS_RES = [
-    (re.compile(r'``([^`]+)``'), r'\1'),   # ``literal``
-    (re.compile(r'`([^`]+)`'), r'\1'),     # `reference` text
-    (re.compile(r'\*\*([^*]+)\*\*'), r'\1'),
-    (re.compile(r'(?<![\w*])\*([^*\n]+)\*(?![\w*])'), r'\1'),
-    (re.compile(r'(?<![\w_])_([^_\n]+)_(?![\w_])'), r'\1'),
+    (re.compile(r"``([^`]+)``"), r"\1"),  # ``literal``
+    (re.compile(r"`([^`]+)`"), r"\1"),  # `reference` text
+    (re.compile(r"\*\*([^*]+)\*\*"), r"\1"),
+    (re.compile(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])"), r"\1"),
+    (re.compile(r"(?<![\w_])_([^_\n]+)_(?![\w_])"), r"\1"),
 ]
 
 
@@ -45,9 +45,9 @@ def _dedent(lines):
     """Remove the common leading indent of a block of lines (ignoring empties)."""
     indents = [len(line) - len(line.lstrip()) for line in lines if line.strip()]
     if not indents:
-        return [line for line in lines]
+        return list(lines)
     margin = min(indents)
-    return [line[margin:] if line.strip() else '' for line in lines]
+    return [line[margin:] if line.strip() else "" for line in lines]
 
 
 def _parse_body(lines):
@@ -74,9 +74,9 @@ def _parse_body(lines):
                     current.append(stripped)
         if current is not None:
             items.append(current)
-        return [_strip_inline_markup(' '.join(item)).strip() for item in items]
+        return [_strip_inline_markup(" ".join(item)).strip() for item in items]
 
-    return _strip_inline_markup('\n'.join(line.rstrip() for line in lines).strip())
+    return _strip_inline_markup("\n".join(line.rstrip() for line in lines).strip())
 
 
 def parse_docstring(docstring):
@@ -118,7 +118,7 @@ def parse_docstring(docstring):
     return fields
 
 
-MARKER_PATTERN = re.compile(r'(?:pytest\.mark\.)?([^(\s()]+)(?=\s*\(|\s*$)')
+MARKER_PATTERN = re.compile(r"(?:pytest\.mark\.)?([^(\s()]+)(?=\s*\(|\s*$)")
 
 
 def parse_markers(all_markers, ignore_patterns=None):
@@ -131,9 +131,10 @@ def parse_markers(all_markers, ignore_patterns=None):
             markers.append(match.group(1))
     if ignore_patterns:
         ignore_res = [re.compile(pattern) for pattern in ignore_patterns]
-        markers = [m for m in markers
-                   if not any(regex.fullmatch(m) for regex in ignore_res)]
-    return ', '.join(markers)
+        markers = [
+            m for m in markers if not any(regex.fullmatch(m) for regex in ignore_res)
+        ]
+    return ", ".join(markers)
 
 
 def pair_steps(steps, expected_results):
@@ -147,7 +148,10 @@ def pair_steps(steps, expected_results):
         return []
     if isinstance(steps, list) and isinstance(expected_results, list):
         if len(steps) == len(expected_results):
-            return list(zip(steps, expected_results))
-        return [('\n'.join(steps), '\n'.join(expected_results))]
-    text = lambda v: '\n'.join(v) if isinstance(v, list) else v
+            return list(zip(steps, expected_results, strict=False))
+        return [("\n".join(steps), "\n".join(expected_results))]
+
+    def text(v):
+        return "\n".join(v) if isinstance(v, list) else v
+
     return [(text(steps), text(expected_results))]

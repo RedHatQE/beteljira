@@ -5,6 +5,7 @@ DOCSTRING_MODULE = '''
 
 :casecomponent: my-component
 :subsystemteam: my-team
+:caseautomation: Automated
 """
 
 import pytest
@@ -61,10 +62,10 @@ class TestInAClass:
 MODULE_CONSTANT = "not a test"
 '''
 
-NO_DOCSTRING_MODULE = '''
+NO_DOCSTRING_MODULE = """
 def test_no_docstring():
     assert True
-'''
+"""
 
 BAD_MODULE = '''
 def test_bad():

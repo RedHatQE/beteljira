@@ -21,8 +21,8 @@ import time
 
 import requests
 
-API_PREFIX_V3 = 'rest/api/3'
-API_PREFIX_V2 = 'rest/api/2'
+API_PREFIX_V3 = "rest/api/3"
+API_PREFIX_V2 = "rest/api/2"
 
 DEFAULT_TIMEOUT = (10.0, 30.0)
 _MAX_ERROR_MESSAGE_LENGTH = 500
@@ -69,31 +69,45 @@ def _sanitize_error_body(response):
     try:
         data = response.json()
     except ValueError:
-        text = response.text or ''
+        text = response.text or ""
         return text[:_MAX_ERROR_MESSAGE_LENGTH].strip()
     parts = []
-    for message in data.get('errorMessages', []) or []:
+    for message in data.get("errorMessages", []) or []:
         parts.append(str(message))
-    for field, message in (data.get('errors') or {}).items():
-        parts.append(f'{field}: {message}')
-    summary = '; '.join(parts) or str(data)[:_MAX_ERROR_MESSAGE_LENGTH]
+    for field, message in (data.get("errors") or {}).items():
+        parts.append(f"{field}: {message}")
+    summary = "; ".join(parts) or str(data)[:_MAX_ERROR_MESSAGE_LENGTH]
     return summary[:_MAX_ERROR_MESSAGE_LENGTH]
 
 
-def _require_https(url, what='JIRA_BASE_URL'):
-    if not url.lower().startswith('https://'):
-        raise JiraConfigurationError(f'{what} must use HTTPS (refusing to send credentials): {url}')
+def _require_https(url, what="JIRA_BASE_URL"):
+    if not url.lower().startswith("https://"):
+        raise JiraConfigurationError(
+            f"{what} must use HTTPS (refusing to send credentials): {url}"
+        )
 
 
 class JiraClient:
     """Thin Jira REST client. Writes are never retried automatically."""
 
-    def __init__(self, base_url, auth, *, api_version='3', timeout=DEFAULT_TIMEOUT,
-                 session=None, oauth_token_url='https://auth.atlassian.com/oauth/token',
-                 oauth_cloud_name=None):
-        if auth.get('mode') not in ('basic_email_token', 'bearer', 'oauth2_client_credentials'):
-            raise JiraConfigurationError(f'Unknown auth mode: {auth.get("mode")!r}')
-        self.base_url = base_url.rstrip('/')
+    def __init__(
+        self,
+        base_url,
+        auth,
+        *,
+        api_version="3",
+        timeout=DEFAULT_TIMEOUT,
+        session=None,
+        oauth_token_url="https://auth.atlassian.com/oauth/token",
+        oauth_cloud_name=None,
+    ):
+        if auth.get("mode") not in (
+            "basic_email_token",
+            "bearer",
+            "oauth2_client_credentials",
+        ):
+            raise JiraConfigurationError(f"Unknown auth mode: {auth.get('mode')!r}")
+        self.base_url = base_url.rstrip("/")
         self.auth = auth
         self.timeout = timeout
         self.session = session or requests.Session()
@@ -109,34 +123,40 @@ class JiraClient:
     # ------------------------------------------------------------------
 
     def _setup_auth(self):
-        mode = self.auth['mode']
-        if mode == 'basic_email_token':
-            email = self.auth.get('email')
-            token = self.auth.get('api_token')
+        mode = self.auth["mode"]
+        if mode == "basic_email_token":
+            email = self.auth.get("email")
+            token = self.auth.get("api_token")
             if not email or not token:
-                raise JiraConfigurationError('email and api_token are required for basic_email_token auth')
+                raise JiraConfigurationError(
+                    "email and api_token are required for basic_email_token auth"
+                )
             self.session.auth = (email, token)
             self._cloud_id = None
-            self._api_base = f'{self.base_url}/{API_PREFIX_V3 if self.api_version == "3" else API_PREFIX_V2}'
-        elif mode == 'bearer':
-            token = self.auth.get('token')
+            self._api_base = f"{self.base_url}/{API_PREFIX_V3 if self.api_version == '3' else API_PREFIX_V2}"
+        elif mode == "bearer":
+            token = self.auth.get("token")
             if not token:
-                raise JiraConfigurationError('token is required for bearer auth')
-            self.session.headers.update({'Authorization': f'Bearer {token}'})
+                raise JiraConfigurationError("token is required for bearer auth")
+            self.session.headers.update({"Authorization": f"Bearer {token}"})
             self._cloud_id = None
-            self._api_base = f'{self.base_url}/{API_PREFIX_V3 if self.api_version == "3" else API_PREFIX_V2}'
+            self._api_base = f"{self.base_url}/{API_PREFIX_V3 if self.api_version == '3' else API_PREFIX_V2}"
         else:  # oauth2_client_credentials
-            client_id = self.auth.get('client_id')
-            client_secret = self.auth.get('client_secret')
+            client_id = self.auth.get("client_id")
+            client_secret = self.auth.get("client_secret")
             if not client_id or not client_secret:
-                raise JiraConfigurationError('client_id and client_secret are required for oauth2_client_credentials auth')
-            if not self.oauth_cloud_name and not self.auth.get('cloud_id'):
-                raise JiraConfigurationError('cloud_id (or an oauth server url) is required for oauth2_client_credentials auth')
+                raise JiraConfigurationError(
+                    "client_id and client_secret are required for oauth2_client_credentials auth"
+                )
+            if not self.oauth_cloud_name and not self.auth.get("cloud_id"):
+                raise JiraConfigurationError(
+                    "cloud_id (or an oauth server url) is required for oauth2_client_credentials auth"
+                )
             self._oauth_client_id = client_id
             self._oauth_client_secret = client_secret
-            self._cloud_id = self.auth.get('cloud_id')
+            self._cloud_id = self.auth.get("cloud_id")
             if self._cloud_id:
-                self._api_base = f'https://api.atlassian.com/ex/jira/{self._cloud_id}/{API_PREFIX_V3 if self.api_version == "3" else API_PREFIX_V2}'
+                self._api_base = f"https://api.atlassian.com/ex/jira/{self._cloud_id}/{API_PREFIX_V3 if self.api_version == '3' else API_PREFIX_V2}"
             else:
                 self._api_base = None  # resolved lazily from tenant_info
             self._oauth_access_token = None
@@ -145,11 +165,13 @@ class JiraClient:
     def _resolve_oauth_api_base(self):
         if self._api_base:
             return self._api_base
-        response = self.session.get(f'{self.base_url}/_edge/tenant_info', timeout=self.timeout)
+        response = self.session.get(
+            f"{self.base_url}/_edge/tenant_info", timeout=self.timeout
+        )
         response.raise_for_status()
-        cloud_id = response.json()['cloudId']
+        cloud_id = response.json()["cloudId"]
         self._cloud_id = cloud_id
-        self._api_base = f'https://api.atlassian.com/ex/jira/{cloud_id}/{API_PREFIX_V3 if self.api_version == "3" else API_PREFIX_V2}'
+        self._api_base = f"https://api.atlassian.com/ex/jira/{cloud_id}/{API_PREFIX_V3 if self.api_version == '3' else API_PREFIX_V2}"
         return self._api_base
 
     def _oauth_token(self):
@@ -160,27 +182,31 @@ class JiraClient:
         response = self.session.post(
             self.oauth_token_url,
             json={
-                'grant_type': 'client_credentials',
-                'client_id': self._oauth_client_id,
-                'client_secret': self._oauth_client_secret,
-                'audience': 'api.atlassian.com',
+                "grant_type": "client_credentials",
+                "client_id": self._oauth_client_id,
+                "client_secret": self._oauth_client_secret,
+                "audience": "api.atlassian.com",
             },
             timeout=self.timeout,
         )
         response.raise_for_status()
         payload = response.json()
-        self._oauth_access_token = payload['access_token']
-        self._oauth_expires_at = now + payload.get('expires_in', 3600)
+        self._oauth_access_token = payload["access_token"]
+        self._oauth_expires_at = now + payload.get("expires_in", 3600)
         return self._oauth_access_token
 
     def _headers(self):
-        if self.auth['mode'] == 'oauth2_client_credentials':
-            return {'Authorization': f'Bearer {self._oauth_token()}'}
+        if self.auth["mode"] == "oauth2_client_credentials":
+            return {"Authorization": f"Bearer {self._oauth_token()}"}
         return {}
 
     def _url(self, path):
-        base = self._resolve_oauth_api_base() if self.auth['mode'] == 'oauth2_client_credentials' else self._api_base
-        return f'{base}/{path.lstrip("/")}'
+        base = (
+            self._resolve_oauth_api_base()
+            if self.auth["mode"] == "oauth2_client_credentials"
+            else self._api_base
+        )
+        return f"{base}/{path.lstrip('/')}"
 
     # ------------------------------------------------------------------
     # HTTP plumbing
@@ -190,7 +216,7 @@ class JiraClient:
         url = self._url(path)
         headers = dict(self._headers())
         if json_body is not None:
-            headers.setdefault('Content-Type', 'application/json')
+            headers.setdefault("Content-Type", "application/json")
         try:
             response = self.session.request(
                 method,
@@ -203,21 +229,31 @@ class JiraClient:
         except requests.RequestException as exc:
             if mutating:
                 raise JiraAmbiguousWriteError(
-                    f'{method} {path} failed before a response was received; the write may or may not have been applied — do not blindly retry'
+                    f"{method} {path} failed before a response was received; the write may or may not have been applied — do not blindly retry"
                 ) from exc
-            raise JiraClientError(f'{method} {path} failed: {exc.__class__.__name__}') from exc
+            raise JiraClientError(
+                f"{method} {path} failed: {exc.__class__.__name__}"
+            ) from exc
 
         if response.status_code == 401:
-            raise JiraAuthenticationError(f'{method} {path} failed: authentication invalid (HTTP 401)')
+            raise JiraAuthenticationError(
+                f"{method} {path} failed: authentication invalid (HTTP 401)"
+            )
         if response.status_code == 403:
-            raise JiraPermissionError(f'{method} {path} failed: missing permission (HTTP 403)')
+            raise JiraPermissionError(
+                f"{method} {path} failed: missing permission (HTTP 403)"
+            )
         if response.status_code == 404:
-            raise JiraNotFoundError(f'{method} {path}: not found (HTTP 404)')
+            raise JiraNotFoundError(f"{method} {path}: not found (HTTP 404)")
         if not response.ok:
             detail = _sanitize_error_body(response)
             if mutating:
-                raise JiraWriteError(f'{method} {path} failed: HTTP {response.status_code}: {detail}')
-            raise JiraClientError(f'{method} {path} failed: HTTP {response.status_code}: {detail}')
+                raise JiraWriteError(
+                    f"{method} {path} failed: HTTP {response.status_code}: {detail}"
+                )
+            raise JiraClientError(
+                f"{method} {path} failed: HTTP {response.status_code}: {detail}"
+            )
         if not response.content:
             return None
         try:
@@ -231,50 +267,68 @@ class JiraClient:
 
     def search_jql(self, jql, fields=None, max_results=100):
         """Run a JQL search. Returns the raw 'issues' list."""
-        result = self._request('POST', 'search', json_body={
-            'jql': jql,
-            'fields': fields or ['*all'],
-            'maxResults': max_results,
-        })
-        return result.get('issues', []) if result else []
+        result = self._request(
+            "POST",
+            "search",
+            json_body={
+                "jql": jql,
+                "fields": fields or ["*all"],
+                "maxResults": max_results,
+            },
+        )
+        return result.get("issues", []) if result else []
 
     def get_issue(self, key, fields=None):
-        query = ','.join(fields) if fields else None
-        return self._request('GET', f'issue/{key}', params={'fields': query} if query else None)
+        query = ",".join(fields) if fields else None
+        return self._request(
+            "GET", f"issue/{key}", params={"fields": query} if query else None
+        )
 
     def create_issue(self, fields):
-        result = self._request('POST', 'issue', json_body={'fields': fields}, mutating=True)
-        key = result.get('key') if isinstance(result, dict) else None
+        result = self._request(
+            "POST", "issue", json_body={"fields": fields}, mutating=True
+        )
+        key = result.get("key") if isinstance(result, dict) else None
         if not key:
-            raise JiraWriteError('POST issue succeeded but the response had no key')
+            raise JiraWriteError("POST issue succeeded but the response had no key")
         return key
 
     def update_issue(self, key, fields):
-        self._request('PUT', f'issue/{key}', json_body={'fields': fields}, mutating=True)
+        self._request(
+            "PUT", f"issue/{key}", json_body={"fields": fields}, mutating=True
+        )
 
     def transition_issue(self, key, transition_id):
         if str(transition_id).isdigit():
-            body = {'transition': {'id': str(transition_id)}}
+            body = {"transition": {"id": str(transition_id)}}
         else:
             # Profiles may name transitions (e.g. "Done") instead of numeric ids
-            body = {'transition': {'name': str(transition_id)}}
-        self._request('POST', f'issue/{key}/transitions', json_body=body, mutating=True)
+            body = {"transition": {"name": str(transition_id)}}
+        self._request("POST", f"issue/{key}/transitions", json_body=body, mutating=True)
 
     def get_transitions(self, key):
-        result = self._request('GET', f'issue/{key}/transitions')
-        return result.get('transitions', []) if result else []
+        result = self._request("GET", f"issue/{key}/transitions")
+        return result.get("transitions", []) if result else []
 
     def add_label(self, key, label):
-        self._request('PUT', f'issue/{key}',
-                      json_body={'update': {'labels': [{'add': label}]}},
-                      mutating=True)
+        self._request(
+            "PUT",
+            f"issue/{key}",
+            json_body={"update": {"labels": [{"add": label}]}},
+            mutating=True,
+        )
 
     def add_issue_link(self, link_type, inward_issue, outward_issue):
-        self._request('POST', 'issueLink', json_body={
-            'type': {'name': link_type},
-            'inwardIssue': {'key': inward_issue},
-            'outwardIssue': {'key': outward_issue},
-        }, mutating=True)
+        self._request(
+            "POST",
+            "issueLink",
+            json_body={
+                "type": {"name": link_type},
+                "inwardIssue": {"key": inward_issue},
+                "outwardIssue": {"key": outward_issue},
+            },
+            mutating=True,
+        )
 
     def close(self):
         self.session.close()
@@ -296,29 +350,31 @@ def client_from_env(env=None):
       BETELJIRA_JIRA_API_VERSION    '3' (default) or '2'
     """
     source = env if env is not None else os.environ
-    url = source.get('BETELJIRA_JIRA_URL', '')
+    url = source.get("BETELJIRA_JIRA_URL", "")
     if not url:
-        raise JiraConfigurationError('BETELJIRA_JIRA_URL is required (e.g. https://your-instance.atlassian.net)')
+        raise JiraConfigurationError(
+            "BETELJIRA_JIRA_URL is required (e.g. https://your-instance.atlassian.net)"
+        )
 
-    api_version = source.get('BETELJIRA_JIRA_API_VERSION', '3')
-    if source.get('BETELJIRA_OAUTH_CLIENT_ID'):
+    api_version = source.get("BETELJIRA_JIRA_API_VERSION", "3")
+    if source.get("BETELJIRA_OAUTH_CLIENT_ID"):
         auth = {
-            'mode': 'oauth2_client_credentials',
-            'client_id': source['BETELJIRA_OAUTH_CLIENT_ID'],
-            'client_secret': source.get('BETELJIRA_OAUTH_CLIENT_SECRET', ''),
-            'cloud_id': source.get('BETELJIRA_OAUTH_CLOUD_ID'),
+            "mode": "oauth2_client_credentials",
+            "client_id": source["BETELJIRA_OAUTH_CLIENT_ID"],
+            "client_secret": source.get("BETELJIRA_OAUTH_CLIENT_SECRET", ""),
+            "cloud_id": source.get("BETELJIRA_OAUTH_CLOUD_ID"),
         }
-    elif source.get('BETELJIRA_EMAIL'):
+    elif source.get("BETELJIRA_EMAIL"):
         auth = {
-            'mode': 'basic_email_token',
-            'email': source['BETELJIRA_EMAIL'],
-            'api_token': source.get('BETELJIRA_API_TOKEN', ''),
+            "mode": "basic_email_token",
+            "email": source["BETELJIRA_EMAIL"],
+            "api_token": source.get("BETELJIRA_API_TOKEN", ""),
         }
-    elif source.get('BETELJIRA_TOKEN'):
-        auth = {'mode': 'bearer', 'token': source['BETELJIRA_TOKEN']}
+    elif source.get("BETELJIRA_TOKEN"):
+        auth = {"mode": "bearer", "token": source["BETELJIRA_TOKEN"]}
     else:
         raise JiraConfigurationError(
-            'Jira credentials required: set BETELJIRA_EMAIL+BETELJIRA_API_TOKEN (Cloud), '
-            'BETELJIRA_TOKEN (DC PAT), or BETELJIRA_OAUTH_CLIENT_ID+BETELJIRA_OAUTH_CLIENT_SECRET (OAuth 2.0)'
+            "Jira credentials required: set BETELJIRA_EMAIL+BETELJIRA_API_TOKEN (Cloud), "
+            "BETELJIRA_TOKEN (DC PAT), or BETELJIRA_OAUTH_CLIENT_ID+BETELJIRA_OAUTH_CLIENT_SECRET (OAuth 2.0)"
         )
     return JiraClient(url, auth, api_version=api_version)

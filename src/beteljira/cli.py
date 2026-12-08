@@ -4,7 +4,6 @@
 import json
 import os
 import platform
-import sys
 
 import click
 
@@ -12,7 +11,12 @@ from beteljira import __version__
 from beteljira.collector import collect_tests, flatten_tests
 from beteljira.junit import correlate, parse_junit
 from beteljira.profile import ProfileError, load_profile
-from beteljira.testcases import UpsertReport, build_case_payload, upsert_cases, resolve_case_key
+from beteljira.testcases import (
+    UpsertReport,
+    build_case_payload,
+    resolve_case_key,
+    upsert_cases,
+)
 from beteljira.testresults import (
     ResultItem,
     RunContext,
@@ -23,7 +27,6 @@ from beteljira.validate import (
     DEFAULT_REQUIRED_FIELDS,
     format_report_json,
     format_report_text,
-    validate_source,
 )
 
 
@@ -35,11 +38,11 @@ def _load_profile_or_die(profile_source):
 
 
 def _client_or_die(jira_url=None):
-    from beteljira.jiraclient import client_from_env, JiraConfigurationError
+    from beteljira.jiraclient import JiraConfigurationError, client_from_env
 
     env = dict(os.environ)
     if jira_url:
-        env['BETELJIRA_JIRA_URL'] = jira_url
+        env["BETELJIRA_JIRA_URL"] = jira_url
     try:
         return client_from_env(env)
     except JiraConfigurationError as exc:
@@ -47,10 +50,10 @@ def _client_or_die(jira_url=None):
 
 
 def _project_or_die(profile, project_option):
-    project = project_option or profile.project or os.environ.get('BETELJIRA_PROJECT')
+    project = project_option or profile.project or os.environ.get("BETELJIRA_PROJECT")
     if not project:
         raise click.ClickException(
-            'Jira project key required: pass --project, set BETELJIRA_PROJECT, or set project.key in the profile'
+            "Jira project key required: pass --project, set BETELJIRA_PROJECT, or set project.key in the profile"
         )
     return project
 
@@ -64,22 +67,24 @@ def _collect(paths, ignore_paths):
 
 def _print_report(report, dry_run):
     if dry_run:
-        click.echo('DRY-RUN: no changes made to Jira')
+        click.echo("DRY-RUN: no changes made to Jira")
         for test, _ in report.created:
-            click.echo(f'  WOULD CREATE {test.module}::{test.name}')
+            click.echo(f"  WOULD CREATE {test.module}::{test.name}")
         for test, key in report.updated:
-            click.echo(f'  WOULD UPDATE {key} ({test.module}::{test.name})')
+            click.echo(f"  WOULD UPDATE {key} ({test.module}::{test.name})")
     else:
         for test, key in report.created:
-            click.echo(f'  CREATED {key} ({test.module}::{test.name})')
+            click.echo(f"  CREATED {key} ({test.module}::{test.name})")
         for test, key in report.updated:
-            click.echo(f'  UPDATED {key} ({test.module}::{test.name})')
+            click.echo(f"  UPDATED {key} ({test.module}::{test.name})")
     for test, reason in report.skipped:
-        click.echo(f'  SKIP {test.module}::{test.name} — {reason}')
+        click.echo(f"  SKIP {test.module}::{test.name} — {reason}")
     for test, error in report.failed:
-        click.echo(f'  FAIL {test.module}::{test.name} — {error}', err=True)
-    click.echo(f'{len(report.created)} to create, {len(report.updated)} to update, '
-               f'{len(report.skipped)} skipped, {len(report.failed)} failed')
+        click.echo(f"  FAIL {test.module}::{test.name} — {error}", err=True)
+    click.echo(
+        f"{len(report.created)} to create, {len(report.updated)} to update, "
+        f"{len(report.skipped)} skipped, {len(report.failed)} failed"
+    )
 
 
 @click.group()
@@ -94,16 +99,28 @@ def main() -> None:
 
 
 @main.command(name="validate")
-@click.argument("source_path", nargs=-1, required=True,
-                type=click.Path(exists=True, dir_okay=True))
-@click.option("--require", "requirements", multiple=True,
-              help="Required docstring field (repeatable). Defaults: "
-                   + ", ".join(DEFAULT_REQUIRED_FIELDS))
-@click.option("--strict", is_flag=True, default=False,
-              help="Treat unknown docstring fields as errors.")
-@click.option("--format", "output_format",
-              type=click.Choice(["text", "json"], case_sensitive=False),
-              default="text")
+@click.argument(
+    "source_path", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=True)
+)
+@click.option(
+    "--require",
+    "requirements",
+    multiple=True,
+    help="Required docstring field (repeatable). Defaults: "
+    + ", ".join(DEFAULT_REQUIRED_FIELDS),
+)
+@click.option(
+    "--strict",
+    is_flag=True,
+    default=False,
+    help="Treat unknown docstring fields as errors.",
+)
+@click.option(
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+)
 @click.option("--ignore-path", "ignore_paths", multiple=True)
 def validate(source_path, requirements, strict, output_format, ignore_paths):
     """Validate docstrings in a pytest suite (no Jira access needed)."""
@@ -112,8 +129,12 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     required = tuple(requirements) if requirements else DEFAULT_REQUIRED_FIELDS
     violations = []
     for path in source_path:
-        report = _validate(path, required_fields=required, strict=strict,
-                           ignore_paths=ignore_paths or None)
+        report = _validate(
+            path,
+            required_fields=required,
+            strict=strict,
+            ignore_paths=ignore_paths or None,
+        )
         violations.extend(report.violations)
 
     class _Report:
@@ -137,23 +158,55 @@ def test_case_group() -> None:
 
 
 @test_case_group.command(name="create")
-@click.argument("source_path", nargs=-1, required=True,
-                type=click.Path(exists=True, dir_okay=True))
-@click.option("--profile", "profile_source", default="basic",
-              help="Built-in profile name or path to a TOML profile (default: basic).")
-@click.option("--project", "project_option", default=None,
-              help="Jira project key (overrides profile and BETELJIRA_PROJECT).")
-@click.option("--jira-url", "jira_url", default=None,
-              help="Jira base URL (overrides BETELJIRA_JIRA_URL).")
-@click.option("--format", "output_format",
-              type=click.Choice(["text", "json"], case_sensitive=False),
-              default="text")
-@click.option("--automation-script-format", "automation_script_format", default="{path}#{lineno}",
-              help="URL template for the automation script (default: {path}#{lineno}).")
-@click.option("--execute", "execute", is_flag=True, default=False,
-              help="Write to Jira. Without this flag, only a dry-run is performed.")
-def test_case_create(source_path, profile_source, project_option, jira_url,
-                     output_format, automation_script_format, execute):
+@click.argument(
+    "source_path", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=True)
+)
+@click.option(
+    "--profile",
+    "profile_source",
+    default="basic",
+    help="Built-in profile name or path to a TOML profile (default: basic).",
+)
+@click.option(
+    "--project",
+    "project_option",
+    default=None,
+    help="Jira project key (overrides profile and BETELJIRA_PROJECT).",
+)
+@click.option(
+    "--jira-url",
+    "jira_url",
+    default=None,
+    help="Jira base URL (overrides BETELJIRA_JIRA_URL).",
+)
+@click.option(
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+)
+@click.option(
+    "--automation-script-format",
+    "automation_script_format",
+    default="{path}#{lineno}",
+    help="URL template for the automation script (default: {path}#{lineno}).",
+)
+@click.option(
+    "--execute",
+    "execute",
+    is_flag=True,
+    default=False,
+    help="Write to Jira. Without this flag, only a dry-run is performed.",
+)
+def test_case_create(
+    source_path,
+    profile_source,
+    project_option,
+    jira_url,
+    output_format,
+    automation_script_format,
+    execute,
+):
     """Create or update Test Cases from docstrings (upsert; idempotent)."""
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
@@ -163,8 +216,13 @@ def test_case_create(source_path, profile_source, project_option, jira_url,
     if execute:
         client = _client_or_die(jira_url)
         try:
-            report = upsert_cases(client, tests, profile, dry_run=False,
-                                  automation_script_format=automation_script_format)
+            report = upsert_cases(
+                client,
+                tests,
+                profile,
+                dry_run=False,
+                automation_script_format=automation_script_format,
+            )
         finally:
             client.close()
     else:
@@ -173,8 +231,12 @@ def test_case_create(source_path, profile_source, project_option, jira_url,
             report.created.append((test, None))
 
     if output_format == "json":
-        payloads = [build_case_payload(t, profile, automation_script_format=automation_script_format)
-                    for t in tests]
+        payloads = [
+            build_case_payload(
+                t, profile, automation_script_format=automation_script_format
+            )
+            for t in tests
+        ]
         click.echo(json.dumps(payloads, indent=2))
         return
 
@@ -185,45 +247,123 @@ def test_case_create(source_path, profile_source, project_option, jira_url,
 
 @main.command(name="test-run")
 @click.argument("junit_path", type=click.Path(exists=True, dir_okay=False))
-@click.argument("source_path", nargs=-1, required=True,
-                type=click.Path(exists=True, dir_okay=True))
-@click.option("--profile", "profile_source", default="basic",
-              help="Built-in profile name or path to a TOML profile (default: basic).")
-@click.option("--project", "project_option", default=None,
-              help="Jira project key (overrides profile and BETELJIRA_PROJECT).")
-@click.option("--jira-url", "jira_url", default=None,
-              help="Jira base URL (overrides BETELJIRA_JIRA_URL).")
-@click.option("--compose", default='', help="Compose/build under test (e.g. RHEL-10.4-20261125.1).")
-@click.option("--fix-version", default='',
-              help="Jira version name to record (e.g. rhel-10.4). Derived from --compose if unset.")
-@click.option("--arch", "architecture", default='',
-              help="Architecture (default: host architecture).")
-@click.option("--component-version", "component_versions", multiple=True,
-              help="NVR of the component under test (repeatable).")
-@click.option("--test-cycle", default='', help="Test cycle label (e.g. CTC1).")
+@click.argument(
+    "source_path", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=True)
+)
+@click.option(
+    "--profile",
+    "profile_source",
+    default="basic",
+    help="Built-in profile name or path to a TOML profile (default: basic).",
+)
+@click.option(
+    "--project",
+    "project_option",
+    default=None,
+    help="Jira project key (overrides profile and BETELJIRA_PROJECT).",
+)
+@click.option(
+    "--jira-url",
+    "jira_url",
+    default=None,
+    help="Jira base URL (overrides BETELJIRA_JIRA_URL).",
+)
+@click.option(
+    "--compose",
+    default="",
+    help="Compose/build under test (e.g. RHEL-10.4-20261125.1).",
+)
+@click.option(
+    "--fix-version",
+    default="",
+    help="Jira version name to record (e.g. rhel-10.4). Derived from --compose if unset.",
+)
+@click.option(
+    "--arch",
+    "architecture",
+    default="",
+    help="Architecture (default: host architecture).",
+)
+@click.option(
+    "--component-version",
+    "component_versions",
+    multiple=True,
+    help="NVR of the component under test (repeatable).",
+)
+@click.option("--test-cycle", default="", help="Test cycle label (e.g. CTC1).")
 @click.option("--fips / --no-fips", "fips", default=None, help="FIPS mode.")
-@click.option("--image-mode", "image_mode", default='', help="Image mode.")
-@click.option("--package-mode", "package_mode", default='', help="Package mode.")
-@click.option("--selinux-mode", "selinux_mode", default='', help="SELinux mode.")
-@click.option("--cdn", default='', help="CDN endpoint.")
-@click.option("--entitlement-server", "entitlement_server", default='', help="Entitlement server URL/hostname.")
-@click.option("--build-url", default='', help="CI build URL to include in the result description.")
-@click.option("--report-url", default='', help="Test report URL to include in the result description.")
-@click.option("--label", "labels", multiple=True, help="Extra label(s) for results (repeatable).")
-@click.option("--extra-property", "extra_properties", multiple=True,
-              help="Extra 'Key=Value' row for the result description table (repeatable).")
-@click.option("--resolve", "resolve", is_flag=True, default=False,
-              help="Resolve Test Case keys (read-only) even in dry-run mode.")
-@click.option("--format", "output_format",
-              type=click.Choice(["text", "json"], case_sensitive=False),
-              default="text")
-@click.option("--execute", "execute", is_flag=True, default=False,
-              help="Write to Jira. Without this flag, only a dry-run is performed.")
-def test_run(junit_path, source_path, profile_source, project_option, jira_url,
-             compose, fix_version, architecture, component_versions, test_cycle,
-             fips, image_mode, package_mode, selinux_mode, cdn, entitlement_server,
-             build_url, report_url, labels, extra_properties, resolve,
-             output_format, execute):
+@click.option("--image-mode", "image_mode", default="", help="Image mode.")
+@click.option("--package-mode", "package_mode", default="", help="Package mode.")
+@click.option("--selinux-mode", "selinux_mode", default="", help="SELinux mode.")
+@click.option("--cdn", default="", help="CDN endpoint.")
+@click.option(
+    "--entitlement-server",
+    "entitlement_server",
+    default="",
+    help="Entitlement server URL/hostname.",
+)
+@click.option(
+    "--build-url", default="", help="CI build URL to include in the result description."
+)
+@click.option(
+    "--report-url",
+    default="",
+    help="Test report URL to include in the result description.",
+)
+@click.option(
+    "--label", "labels", multiple=True, help="Extra label(s) for results (repeatable)."
+)
+@click.option(
+    "--extra-property",
+    "extra_properties",
+    multiple=True,
+    help="Extra 'Key=Value' row for the result description table (repeatable).",
+)
+@click.option(
+    "--resolve",
+    "resolve",
+    is_flag=True,
+    default=False,
+    help="Resolve Test Case keys (read-only) even in dry-run mode.",
+)
+@click.option(
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+)
+@click.option(
+    "--execute",
+    "execute",
+    is_flag=True,
+    default=False,
+    help="Write to Jira. Without this flag, only a dry-run is performed.",
+)
+def test_run(
+    junit_path,
+    source_path,
+    profile_source,
+    project_option,
+    jira_url,
+    compose,
+    fix_version,
+    architecture,
+    component_versions,
+    test_cycle,
+    fips,
+    image_mode,
+    package_mode,
+    selinux_mode,
+    cdn,
+    entitlement_server,
+    build_url,
+    report_url,
+    labels,
+    extra_properties,
+    resolve,
+    output_format,
+    execute,
+):
     """Record jUnit results as Jira Test Results (upsert; idempotent)."""
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
@@ -233,7 +373,7 @@ def test_run(junit_path, source_path, profile_source, project_option, jira_url,
         compose=compose,
         fix_version=fix_version,
         architecture=architecture or platform.machine(),
-        fips_mode='' if fips is None else str(bool(fips)).lower(),
+        fips_mode="" if fips is None else str(bool(fips)).lower(),
         image_mode=image_mode,
         package_mode=package_mode,
         selinux_mode=selinux_mode,
@@ -244,7 +384,9 @@ def test_run(junit_path, source_path, profile_source, project_option, jira_url,
         report_url=report_url,
         labels=list(labels),
         component_versions=list(component_versions),
-        extra_properties=dict(item.split('=', 1) for item in extra_properties if '=' in item),
+        extra_properties=dict(
+            item.split("=", 1) for item in extra_properties if "=" in item
+        ),
     )
 
     tests = _collect(source_path, ())
@@ -252,15 +394,25 @@ def test_run(junit_path, source_path, profile_source, project_option, jira_url,
     matched, unmatched = correlate(outcomes, tests)
     if unmatched:
         for outcome in unmatched:
-            click.echo(f'  WARN {outcome.base_id}: present in jUnit but not collected from source — skipped', err=True)
+            click.echo(
+                f"  WARN {outcome.base_id}: present in jUnit but not collected from source — skipped",
+                err=True,
+            )
+    if not matched and unmatched and tests:
+        click.echo(
+            "  HINT: matched 0 tests. The jUnit classnames look like "
+            f"{unmatched[0].base_id!r} but collected ids look like "
+            f"{tests[0].junit_id!r} — pass the same relative source_path as used to run pytest",
+            err=True,
+        )
 
     if output_format == "json" and not execute:
         payloads = []
         for outcome, test in matched:
-            if outcome.status == 'skipped':
+            if outcome.status == "skipped":
                 continue
             item = ResultItem(test=test, outcome=outcome)
-            item.case_key = '(unresolved)'
+            item.case_key = "(unresolved)"
             payloads.append(build_result_payload(item, profile, run))
         click.echo(json.dumps(payloads, indent=2))
         return
