@@ -84,22 +84,21 @@ def build_result_payload(item, profile, run):
             f"Parameter Values: ({parameters})"
         )
 
-    if parameters and profile.result_parameter_field:
-        fields[profile.result_parameter_field] = (
+    if (parameters or (run.fips_mode == "true")) and profile.result_parameter_field:
+        # RHELTEST stores customfield_11498 as an ADF document — write ADF.
+        params_text = (
             "This is the test result of a parametrized test case run with the following parameters.\n"
             f"Parameter Values: ({parameters})"
+            if parameters
+            else "fips"
         )
-
-    # FIPS runs must not overwrite the standard cell's Test Result: fold a
-    # "fips" marker into the parameter discriminator and match on exact
-    # parameter equality (see _subtask_matches), so FIPS and standard cells
-    # produce distinct upsert keys in both directions. Standard runs are
-    # left unchanged (empty marker).
-    if run.fips_mode == "true" and profile.result_parameter_field:
-        existing = fields.get(profile.result_parameter_field)
-        fields[profile.result_parameter_field] = (
-            f"{existing}, fips" if existing else "fips"
-        )
+        # FIPS runs must not overwrite the standard cell's Test Result: fold a
+        # "fips" marker into the parameter discriminator and match on exact
+        # parameter equality (see _subtask_matches), so FIPS and standard
+        # cells produce distinct upsert keys in both directions.
+        if run.fips_mode == "true" and parameters:
+            params_text = f"{params_text}, fips"
+        fields[profile.result_parameter_field] = _parameter_adf(params_text)
 
     fix_version = run.effective_fix_version()
     if fix_version:
@@ -171,8 +170,46 @@ def _normalize_labels(labels):
 
 
 def _normalize_parameter_value(value) -> str:
-    """Whitespace-collapsed comparison key for parameter discriminator values."""
-    return " ".join(str(value or "").split())
+    """Comparison key for parameter discriminator values.
+
+    Handles both plain strings (basic/legacy payloads) and ADF documents
+    (how RHELTEST stores customfield_11498). Whitespace is collapsed.
+    """
+    return " ".join(_adf_text(value).split())
+
+
+def _adf_text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, dict):
+        return str(value)
+    out = []
+
+    def walk(node):
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "hardBreak":
+            out.append("\n")
+        text = node.get("text")
+        if isinstance(text, str):
+            out.append(text)
+        for child in node.get("content") or []:
+            walk(child)
+
+    walk(value)
+    return "".join(out)
+
+
+def _parameter_adf(text: str) -> dict:
+    """ADF document for the parameter discriminator (paragraph + optional hardBreak)."""
+    first, sep, rest = text.partition("\n")
+    nodes = [text_node(first)]
+    if sep:
+        nodes.append({"type": "hardBreak"})
+        nodes.append(text_node(rest))
+    return text_document(paragraph(*nodes))
 
 
 def _label_match(sub_labels, requested_labels, ignore_labels):

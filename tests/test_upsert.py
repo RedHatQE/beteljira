@@ -471,3 +471,90 @@ def test_fips_runs_do_not_match_standard_substring(tmp_path):
     # standard cell creates its own subtask instead of updating the FIPS one
     assert std.created and std.created[0][1] != fips.created[0][1]
     assert len(_result_subtasks(client, case_key)) == 2
+
+
+def test_parameter_field_written_as_adf_and_roundtrips(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring[p]",
+        base_id="x",
+        parameters="a, b",
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+    run = RunContext(
+        compose="RHEL-10.4-20261125.1", architecture="x86_64", test_cycle="CTC1"
+    )
+    report = upsert_results(client, [item], profile, run, dry_run=False)
+    assert not report.failed
+    stored = client.issues[report.created[0][1]]["fields"]["customfield_11498"]
+    assert isinstance(stored, dict) and stored.get("type") == "doc"
+
+    again = upsert_results(
+        client,
+        [ResultItem(test=tests[0], outcome=outcome, case_key=case_key)],
+        profile,
+        run,
+        dry_run=False,
+    )
+    assert again.updated and not again.created
+
+
+def test_java_harness_wording_is_not_adopted(tmp_path):
+    """beteljira uses its own boilerplate wording; Java-harness subtasks
+    ('data driven test case …') must NOT match and be adopted silently."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring[p]",
+        base_id="x",
+        parameters="a, b",
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+    run = RunContext(
+        compose="RHEL-10.4-20261125.1", architecture="x86_64", test_cycle="CTC1"
+    )
+    first = upsert_results(client, [item], profile, run, dry_run=False)
+    created_key = first.created[0][1]
+    # Rewrite the stored value to Java-harness wording; matcher must NOT adopt it
+    client.issues[created_key]["fields"]["customfield_11498"] = {
+        "version": 1,
+        "type": "doc",
+        "content": [
+            {
+                "type": "paragraph",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "This is the test result of a data driven test case run with the following parameters.",
+                    },
+                    {"type": "hardBreak"},
+                    {"type": "text", "text": "Parameter Values: (a, b)"},
+                ],
+            }
+        ],
+    }
+    second = upsert_results(
+        client,
+        [ResultItem(test=tests[0], outcome=outcome, case_key=case_key)],
+        profile,
+        run,
+        dry_run=False,
+    )
+    assert second.created and not second.updated

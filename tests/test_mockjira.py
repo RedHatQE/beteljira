@@ -4,7 +4,12 @@ from beteljira.collector import collect_tests, flatten_tests
 from beteljira.junit import JUnitOutcome
 from beteljira.profile import load_builtin_profile
 from beteljira.testcases import build_case_payload, resolve_case_key
-from beteljira.testresults import ResultItem, RunContext, build_result_payload
+from beteljira.testresults import (
+    ResultItem,
+    RunContext,
+    _adf_text,
+    build_result_payload,
+)
 from tests.conftest import DOCSTRING_MODULE
 from tests.test_collector import write_module
 
@@ -112,7 +117,7 @@ def test_result_payload_labels_and_fixversion(tmp_path):
     assert payload["customfield_11500"] == "RHEL-10.4-20261125.1"
     assert payload["customfield_10772"] == [{"value": "x86_64"}]
     assert "Automated" in payload["labels"] and "FIPS_MODE" in payload["labels"]
-    assert "Parameter Values: (1, 2, 3)" in payload["customfield_11498"]
+    assert "Parameter Values: (1, 2, 3)" in _adf_text(payload["customfield_11498"])
     assert payload["summary"] == "test_sample.test_parametrized"
 
 
@@ -148,7 +153,7 @@ def test_result_payload_fips_parameter_marker(tmp_path):
             fips_mode="true",
         ),
     )
-    assert fips_payload["customfield_11498"].endswith(", fips")
+    assert _adf_text(fips_payload["customfield_11498"]).endswith(", fips")
 
     plain_payload = build_result_payload(
         ResultItem(test=parametrized, outcome=outcome),
@@ -159,7 +164,7 @@ def test_result_payload_fips_parameter_marker(tmp_path):
             test_cycle="CTC1",
         ),
     )
-    assert "fips" not in plain_payload["customfield_11498"]
+    assert "fips" not in _adf_text(plain_payload["customfield_11498"])
 
     # no parameters: fips marker is the whole field; non-fips sets nothing
     fips_plain = build_result_payload(
@@ -169,7 +174,7 @@ def test_result_payload_fips_parameter_marker(tmp_path):
             compose="RHEL-10.4-20261125.1", architecture="x86_64", fips_mode="true"
         ),
     )
-    assert fips_plain["customfield_11498"] == "fips"
+    assert _adf_text(fips_plain["customfield_11498"]) == "fips"
 
     plain_plain = build_result_payload(
         ResultItem(test=test, outcome=plain_outcome),
