@@ -116,6 +116,67 @@ def test_result_payload_labels_and_fixversion(tmp_path):
     assert payload["summary"] == "test_sample.test_parametrized"
 
 
+def test_result_payload_fips_parameter_marker(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    test, parametrized = collect_one(tmp_path)
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_parametrized[1]",
+        base_id="x",
+        parameters="1, 2, 3",
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    plain_outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+
+    fips_payload = build_result_payload(
+        ResultItem(test=parametrized, outcome=outcome),
+        profile,
+        RunContext(
+            compose="RHEL-10.4-20261125.1",
+            architecture="x86_64",
+            test_cycle="CTC1",
+            fips_mode="true",
+        ),
+    )
+    assert fips_payload["customfield_11498"].endswith(", fips")
+
+    plain_payload = build_result_payload(
+        ResultItem(test=parametrized, outcome=outcome),
+        profile,
+        RunContext(
+            compose="RHEL-10.4-20261125.1",
+            architecture="x86_64",
+            test_cycle="CTC1",
+        ),
+    )
+    assert "fips" not in plain_payload["customfield_11498"]
+
+    # no parameters: fips marker is the whole field; non-fips sets nothing
+    fips_plain = build_result_payload(
+        ResultItem(test=test, outcome=plain_outcome),
+        profile,
+        RunContext(compose="RHEL-10.4-20261125.1", architecture="x86_64", fips_mode="true"),
+    )
+    assert fips_plain["customfield_11498"] == "fips"
+
+    plain_plain = build_result_payload(
+        ResultItem(test=test, outcome=plain_outcome),
+        profile,
+        RunContext(compose="RHEL-10.4-20261125.1", architecture="x86_64"),
+    )
+    assert "customfield_11498" not in plain_plain
+
+
 def test_fix_version_derivation():
     from beteljira.testresults import derive_fix_version
 

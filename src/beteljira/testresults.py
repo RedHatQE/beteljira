@@ -90,6 +90,16 @@ def build_result_payload(item, profile, run):
             f"Parameter Values: ({parameters})"
         )
 
+    # FIPS runs must not overwrite the standard cell's Test Result: fold a
+    # "fips" marker into the parameter discriminator so the upsert match
+    # (fixVersions x architecture x parameter_field) yields distinct keys
+    # for FIPS and standard cells. Standard runs are left unchanged.
+    if run.fips_mode == "true" and profile.result_parameter_field:
+        existing = fields.get(profile.result_parameter_field)
+        fields[profile.result_parameter_field] = (
+            f"{existing}, fips" if existing else "fips"
+        )
+
     fix_version = run.effective_fix_version()
     if fix_version:
         fields[profile.result_fix_version_field] = [{"name": fix_version}]
