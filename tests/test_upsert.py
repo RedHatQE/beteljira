@@ -508,9 +508,9 @@ def test_parameter_field_written_as_adf_and_roundtrips(tmp_path):
     assert again.updated and not again.created
 
 
-def test_java_harness_wording_is_not_adopted(tmp_path):
-    """beteljira uses its own boilerplate wording; Java-harness subtasks
-    ('data driven test case …') must NOT match and be adopted silently."""
+def test_parameter_match_ignores_boilerplate_prose(tmp_path):
+    """Only the 'Parameter Values:' tail decides a match; the prose sentence
+    (incl. Java-harness 'data driven' wording) may evolve freely."""
     profile = load_builtin_profile("rheltest")
     profile.project = "RHELTEST"
     tests = collect_all(tmp_path)
@@ -532,7 +532,8 @@ def test_java_harness_wording_is_not_adopted(tmp_path):
     )
     first = upsert_results(client, [item], profile, run, dry_run=False)
     created_key = first.created[0][1]
-    # Rewrite the stored value to Java-harness wording; matcher must NOT adopt it
+    # Rewrite the stored value to Java-harness wording but keep the identical
+    # Parameter Values tail; matcher must update, not duplicate:
     client.issues[created_key]["fields"]["customfield_11498"] = {
         "version": 1,
         "type": "doc",
@@ -557,4 +558,4 @@ def test_java_harness_wording_is_not_adopted(tmp_path):
         run,
         dry_run=False,
     )
-    assert second.created and not second.updated
+    assert second.updated and not second.created

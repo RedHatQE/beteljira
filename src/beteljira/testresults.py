@@ -169,13 +169,18 @@ def _normalize_labels(labels):
     return {str(label).lower() for label in labels or []}
 
 
-def _normalize_parameter_value(value) -> str:
+def _parameter_discriminator(value) -> str:
     """Comparison key for parameter discriminator values.
 
-    Handles both plain strings (basic/legacy payloads) and ADF documents
-    (how RHELTEST stores customfield_11498). Whitespace is collapsed.
+    RHELTEST stores customfield_11498 as an ADF document (extracted here);
+    plain strings are also accepted. Comparison uses only the text from
+    "Parameter Values:" onward so the human-readable boilerplate sentence
+    is free to evolve without breaking upsert re-matching. Values without
+    the marker (e.g. a bare "fips") compare as their full normalized text.
     """
-    return " ".join(_adf_text(value).split())
+    text = " ".join(_adf_text(value).split())
+    idx = text.lower().find("parameter values:")
+    return text[idx:] if idx != -1 else text
 
 
 def _adf_text(value) -> str:
@@ -244,8 +249,8 @@ def _subtask_matches(subtask, fields, requested_labels, profile):
         elif match_field == profile.result_parameter_field:
             # Symmetric exact match: standard (empty) never matches a FIPS
             # subtask ("fips" / "…, fips") and vice versa.
-            want_params = _normalize_parameter_value(fields.get(match_field))
-            have_params = _normalize_parameter_value(sub_fields.get(match_field))
+            want_params = _parameter_discriminator(fields.get(match_field))
+            have_params = _parameter_discriminator(sub_fields.get(match_field))
             if want_params != have_params:
                 return False
         elif match_field == "labels" and not _label_match(
