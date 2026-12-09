@@ -91,9 +91,10 @@ def build_result_payload(item, profile, run):
         )
 
     # FIPS runs must not overwrite the standard cell's Test Result: fold a
-    # "fips" marker into the parameter discriminator so the upsert match
-    # (fixVersions x architecture x parameter_field) yields distinct keys
-    # for FIPS and standard cells. Standard runs are left unchanged.
+    # "fips" marker into the parameter discriminator and match on exact
+    # parameter equality (see _subtask_matches), so FIPS and standard cells
+    # produce distinct upsert keys in both directions. Standard runs are
+    # left unchanged (empty marker).
     if run.fips_mode == "true" and profile.result_parameter_field:
         existing = fields.get(profile.result_parameter_field)
         fields[profile.result_parameter_field] = (
@@ -169,6 +170,11 @@ def _normalize_labels(labels):
     return {str(label).lower() for label in labels or []}
 
 
+def _normalize_parameter_value(value) -> str:
+    """Whitespace-collapsed comparison key for parameter discriminator values."""
+    return " ".join(str(value or "").split())
+
+
 def _label_match(sub_labels, requested_labels, ignore_labels):
     """Set-equality on labels with cycle labels ignored, empty = match everything."""
     requested = _normalize_labels(requested_labels) - _normalize_labels(ignore_labels)
@@ -199,9 +205,11 @@ def _subtask_matches(subtask, fields, requested_labels, profile):
             if want_arch and not (want_arch & have_arch):
                 return False
         elif match_field == profile.result_parameter_field:
-            want_params = fields.get(profile.result_parameter_field) or ""
-            have_params = str(sub_fields.get(profile.result_parameter_field) or "")
-            if want_params and want_params not in have_params:
+            # Symmetric exact match: standard (empty) never matches a FIPS
+            # subtask ("fips" / "…, fips") and vice versa.
+            want_params = _normalize_parameter_value(fields.get(match_field))
+            have_params = _normalize_parameter_value(sub_fields.get(match_field))
+            if want_params != have_params:
                 return False
         elif match_field == "labels" and not _label_match(
             sub_fields.get("labels"), requested_labels, profile.ignore_labels

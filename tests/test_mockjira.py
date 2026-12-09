@@ -165,7 +165,9 @@ def test_result_payload_fips_parameter_marker(tmp_path):
     fips_plain = build_result_payload(
         ResultItem(test=test, outcome=plain_outcome),
         profile,
-        RunContext(compose="RHEL-10.4-20261125.1", architecture="x86_64", fips_mode="true"),
+        RunContext(
+            compose="RHEL-10.4-20261125.1", architecture="x86_64", fips_mode="true"
+        ),
     )
     assert fips_plain["customfield_11498"] == "fips"
 

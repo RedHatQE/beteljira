@@ -367,3 +367,107 @@ def test_rheltest_testcase_payload_is_valid(tmp_path):
     )
     assert payload["issuetype"] == {"name": "Test Case"}
     assert payload["components"] == [{"name": "my-component"}]
+
+
+def _run_result(client, case_key, test, *, parameters, fips, profile):
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=parameters,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=test, outcome=outcome, case_key=case_key)
+    run = RunContext(
+        compose="RHEL-10.4-20261125.1",
+        architecture="x86_64",
+        test_cycle="CTC1",
+        labels=[],
+        fips_mode="true" if fips else "",
+    )
+    return upsert_results(client, [item], profile, run, dry_run=False)
+
+
+def _result_subtasks(client, parent_key):
+    return [
+        key
+        for key, issue in client.issues.items()
+        if (issue["fields"].get("parent") or {}).get("key") == parent_key
+    ]
+
+
+def test_fips_and_standard_cells_distinct_nonparametrized(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    first = _run_result(
+        client, case_key, tests[0], parameters=None, fips=True, profile=profile
+    )
+    second = _run_result(
+        client, case_key, tests[0], parameters=None, fips=False, profile=profile
+    )
+    assert first.created and second.created
+    assert first.created[0][1] != second.created[0][1]
+
+    # Both reruns must be idempotent updates against their own subtask
+    again_fips = _run_result(
+        client, case_key, tests[0], parameters=None, fips=True, profile=profile
+    )
+    again_std = _run_result(
+        client, case_key, tests[0], parameters=None, fips=False, profile=profile
+    )
+    assert again_fips.updated and not again_fips.created
+    assert again_std.updated and not again_std.created
+    assert sorted(_result_subtasks(client, case_key)) == sorted(
+        [first.created[0][1], second.created[0][1]]
+    )
+
+
+def test_fips_and_standard_cells_distinct_parametrized(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    first = _run_result(
+        client, case_key, tests[0], parameters="1, 2, 3", fips=True, profile=profile
+    )
+    second = _run_result(
+        client, case_key, tests[0], parameters="1, 2, 3", fips=False, profile=profile
+    )
+    assert first.created and second.created
+    assert first.created[0][1] != second.created[0][1]
+
+    again_fips = _run_result(
+        client, case_key, tests[0], parameters="1, 2, 3", fips=True, profile=profile
+    )
+    again_std = _run_result(
+        client, case_key, tests[0], parameters="1, 2, 3", fips=False, profile=profile
+    )
+    assert again_fips.updated and not again_fips.created
+    assert again_std.updated and not again_std.created
+
+
+def test_fips_runs_do_not_match_standard_substring(tmp_path):
+    """Regression for NEW-1: '1, 2, 3' must not match '1, 2, 3, fips'."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    fips = _run_result(
+        client, case_key, tests[0], parameters="1, 2, 3", fips=True, profile=profile
+    )
+    std = _run_result(
+        client, case_key, tests[0], parameters="1, 2, 3", fips=False, profile=profile
+    )
+    # standard cell creates its own subtask instead of updating the FIPS one
+    assert std.created and std.created[0][1] != fips.created[0][1]
+    assert len(_result_subtasks(client, case_key)) == 2

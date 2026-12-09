@@ -25,3 +25,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); semver.
 - Lookup key lookups are JQL-escaped (`jql_escape`); ambiguous exact matches now raise instead of silently picking one.
 - Collector: `async def` tests are collected; a single unparseable file no longer aborts the run; `.venv`/`node_modules`/`tmp`/`build`/`dist` are skipped.
 - JSON output honors write failures (exits non-zero) in both `test-case --execute` and `test-run --execute`.
+- **Test Result upsert match on the parameter field is now exact and symmetric** (was substring-in / skip-when-empty), so a standard cell can no longer match or overwrite the FIPS cell's subtask (or vice versa), including parametrized runs.
