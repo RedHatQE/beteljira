@@ -89,7 +89,7 @@ jobs:
           persist-credentials: false
 
       - name: Install from sources via pip
-        run: pip install sources
+        run: pip install ./sources
 
       - name: Smoke test the CLI
         run: beteljira --version
