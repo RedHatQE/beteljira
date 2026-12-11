@@ -30,6 +30,12 @@ For each jUnit outcome (after or during correlation):
 3. **Found** → update it and re-apply the PASS/FAIL transition
 4. **Not found** → create it and apply the transition
 
+**Assignee** (`--assignee` / `BETELJIRA_ASSIGNEE`) is set on **created**
+results only. On the update path the assignee is left untouched — attribution
+stays with whoever the result was created for, so a later manual re-run does
+not re-attribute an existing result. See
+[Authentication — result attribution](authentication.md#result-attribution).
+
 This implements the RHELTEST User Guide rule of *one Test Result per
 fixVersion per Test Case*.
 

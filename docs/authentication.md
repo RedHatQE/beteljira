@@ -45,3 +45,32 @@ The profile's `project.key` is the default. Override with
   `REQUESTS_CA_BUNDLE=/path/to/ca.pem`.
 - When writes fail with a network error, beteljira raises an *ambiguous write*
   error and refuses to blindly retry. Check Jira before re-running.
+
+## Result attribution
+
+For **manually triggered** `test-run` uploads (e.g. a Jenkins job started by a
+human), the created Test Results can be attributed to the triggering person.
+Our Jenkins library passes `BUILD_USER_ID` via this flag **only** on manual
+triggers — scheduled/unattended runs stay unassigned.
+
+```console
+$ beteljira test-run junit.xml tests/ --profile rheltest \
+      --assignee "$BUILD_USER_ID" --execute
+```
+
+- Precedence: `--assignee` flag > `BETELJIRA_ASSIGNEE` env var.
+- The value is an SSO login id (`jmolet`), resolved via exact emailAddress
+  match on `<id>@redhat.com`; an `@`-containing value is used as the
+  emailAddress; a value shaped like an Atlassian `accountId`
+  (`<digits>:<uuid>`) is looked up directly.
+- Resolution is **read-only** against Jira user search. Exactly one match
+  wins; zero or several matches (dual personal/alias accounts exist per
+  person) leave the result **unassigned**. Bot/shared/inactive accounts are
+  never assigned. Lookup failures never fail the upload.
+- Only **created** Test Results carry the assignee. Test Cases are never
+  assigned, and existing Test Results keep their assignee on update (a later
+  manual re-run does not re-attribute an existing result).
+- Dry-run: `--resolve` prints the resolved displayName/accountId (or the
+  reason for leaving unassigned) per matched case without writing to Jira.
+- Attribution logs only displayName/accountId — raw email addresses are
+  never logged.

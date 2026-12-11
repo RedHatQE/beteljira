@@ -306,6 +306,19 @@ class JiraClient:
             "GET", f"issue/{key}", params={"fields": query} if query else None
         )
 
+    def find_users(self, query, max_results=20):
+        """User search (GET /rest/api/3/user/search). Returns a list of user dicts."""
+        result = self._request(
+            "GET",
+            "user/search",
+            params={"query": query, "maxResults": int(max_results)},
+        )
+        return result if isinstance(result, list) else []
+
+    def get_user(self, account_id):
+        """Fetch a single user by accountId (GET /rest/api/3/user)."""
+        return self._request("GET", "user", params={"accountId": account_id})
+
     def create_issue(self, fields):
         result = self._request(
             "POST", "issue", json_body={"fields": fields}, mutating=True

@@ -299,11 +299,16 @@ def find_existing_result(client, case_key, fields, requested_labels, profile):
     return None
 
 
-def upsert_results(client, items, profile, run, *, dry_run=True):
+def upsert_results(client, items, profile, run, *, dry_run=True, assignee=None):
     """Create or update Test Result subtasks; returns an UpsertReport.
 
     ``items``: list of ResultItem with ``case_key`` resolved (or left None in
     dry-run mode when only payload checking is needed).
+
+    ``assignee``: optional resolved AssigneeResolution (see beteljira.assignee).
+    Applied to *newly created* Test Results only. On the update path (the
+    result already exists) the assignee is left untouched — attribution stays
+    with whoever the result was created for.
     """
     report = UpsertReport(dry_run=dry_run)
 
@@ -331,6 +336,8 @@ def upsert_results(client, items, profile, run, *, dry_run=True):
                     if profile.result_type.id
                     else {"name": profile.result_type.name}
                 )
+                if assignee is not None and assignee.resolved:
+                    fields["assignee"] = {"accountId": assignee.account_id}
                 report.created.append((test, None))
                 continue
             if not item.case_key:
@@ -348,11 +355,17 @@ def upsert_results(client, items, profile, run, *, dry_run=True):
                 client, item.case_key, fields, fields.get("labels") or [], profile
             )
             if existing:
+                # Update path: leave assignee untouched (attribution stays
+                # with the result's creator; a later manual re-run does not
+                # re-attribute an existing result).
                 client.update_issue(existing, fields)
                 report.updated.append((test, existing))
                 client.transition_issue(existing, transition)
             else:
-                key = client.create_issue(fields)
+                create_fields = dict(fields)
+                if assignee is not None and assignee.resolved:
+                    create_fields["assignee"] = {"accountId": assignee.account_id}
+                key = client.create_issue(create_fields)
                 client.transition_issue(key, transition)
                 report.created.append((test, key))
         except Exception as exc:  # noqa: BLE001 — collect and continue

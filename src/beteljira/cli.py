@@ -332,6 +332,19 @@ def test_case(
     help="Test report URL to include in the result description.",
 )
 @click.option(
+    "--assignee",
+    "assignee",
+    default=None,
+    envvar="BETELJIRA_ASSIGNEE",
+    help="Assignee for CREATED Test Results (e.g. the Jenkins BUILD_USER_ID on "
+    "manually triggered runs). Accepts an SSO login id (resolved via "
+    "<id>@redhat.com exact-email match), an emailAddress, or an Atlassian "
+    "accountId. If resolution fails or is ambiguous, results are created "
+    "unassigned (this never fails the upload). Precedence: --assignee > "
+    "BETELJIRA_ASSIGNEE. Test Cases are never assigned; existing Test Results "
+    "keep their assignee on update.",
+)
+@click.option(
     "--label", "labels", multiple=True, help="Extra label(s) for results (repeatable)."
 )
 @click.option(
@@ -388,6 +401,7 @@ def test_run(
     entitlement_server,
     build_url,
     report_url,
+    assignee,
     labels,
     extra_properties,
     resolve,
@@ -441,6 +455,38 @@ def test_run(
     client = None
     if execute or resolve:
         client = _client_or_die(jira_url)
+
+    # Assignee resolution (read-only). Only possible when we may talk to
+    # Jira (--execute, or dry-run with --resolve). Never fails the run.
+    assignee_value = (assignee or "").strip() or None
+    resolution = None
+    if assignee_value:
+        if client is not None:
+            from beteljira.assignee import resolve_assignee
+
+            resolution = resolve_assignee(client, assignee_value)
+            if resolution.resolved:
+                who = f"{resolution.display_name or '?'} ({resolution.account_id})"
+            else:
+                who = None
+            for _outcome, test in matched:
+                if who:
+                    click.echo(f"  ASSIGNEE {test.module}::{test.name} -> {who}")
+                else:
+                    click.echo(
+                        f"  ASSIGNEE {test.module}::{test.name} -> "
+                        f"unassigned ({resolution.reason})"
+                    )
+            if not resolution.resolved:
+                click.echo(
+                    f"  WARN --assignee not applied: {resolution.reason}", err=True
+                )
+        else:
+            click.echo(
+                "  NOTE --assignee is set but dry-run does not contact Jira "
+                "without --resolve; assignee not resolved or applied",
+                err=True,
+            )
 
     items = []
     try:
@@ -497,12 +543,23 @@ def test_run(
                     click.echo(f"  NOTE {note}", err=True)
 
         if execute:
-            report = upsert_results(client, items, profile, run, dry_run=False)
+            report = upsert_results(
+                client, items, profile, run, dry_run=False, assignee=resolution
+            )
         else:
-            report = upsert_results(None, items, profile, run, dry_run=True)
+            report = upsert_results(
+                None, items, profile, run, dry_run=True, assignee=resolution
+            )
     finally:
         if client is not None:
             client.close()
+
+    if resolution is not None and resolution.resolved and report.updated:
+        click.echo(
+            "  NOTE assignee applies to newly created Test Results only; "
+            f"{len(report.updated)} existing result(s) kept their current assignee",
+            err=True,
+        )
 
     if output_format == "json":
         payloads = [
@@ -510,9 +567,29 @@ def test_run(
             for item in items
             if item.outcome.status != "skipped"
         ]
+        assignee_json = None
+        if assignee_value:
+            if resolution is not None and resolution.resolved:
+                assignee_json = {
+                    "accountId": resolution.account_id,
+                    "displayName": resolution.display_name,
+                }
+            elif resolution is not None:
+                assignee_json = {"accountId": None, "reason": resolution.reason}
+            else:
+                assignee_json = {
+                    "accountId": None,
+                    "reason": "not resolved (dry-run without --resolve)",
+                }
         click.echo(
             json.dumps(
-                {"execute": execute, "ok": report.ok, "payloads": payloads}, indent=2
+                {
+                    "execute": execute,
+                    "ok": report.ok,
+                    "assignee": assignee_json,
+                    "payloads": payloads,
+                },
+                indent=2,
             )
         )
         if not report.ok:
