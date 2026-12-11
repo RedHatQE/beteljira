@@ -9,12 +9,14 @@ import click
 
 from beteljira import __version__
 from beteljira.collector import collect_tests, flatten_tests
-from beteljira.junit import correlate, parse_junit
+from beteljira.diff import diff_fields
+from beteljira.junit import correlate, filter_tests_by_junit, parse_junit
 from beteljira.profile import ProfileError, load_profile
 from beteljira.sourceurl import compute_source_url, detect_repo
 from beteljira.testcases import (
     UpsertReport,
     build_case_payload,
+    case_fetch_fields,
     refresh_automation_url,
     resolve_case_key,
     upsert_cases,
@@ -67,6 +69,88 @@ def _collect(paths, ignore_paths):
     return flatten_tests(collected)
 
 
+def _apply_junit_scope(tests, junit_scope, *, err=False):
+    """Restrict the collected corpus to tests present in the jUnit file."""
+
+    if not junit_scope:
+        return tests
+    kept, filtered_out = filter_tests_by_junit(tests, junit_scope)
+    click.echo(
+        f"junit filter {junit_scope}: kept {len(kept)} of {len(tests)} "
+        f"collected tests ({len(filtered_out)} filtered out)",
+        err=err,
+    )
+    return kept
+
+
+def _try_client(jira_url):
+    """Build a Jira client if credentials are configured, else None (no error)."""
+
+    from beteljira.jiraclient import JiraConfigurationError, client_from_env
+
+    env = dict(os.environ)
+    if jira_url:
+        env["BETELJIRA_JIRA_URL"] = jira_url
+    try:
+        return client_from_env(env)
+    except JiraConfigurationError:
+        return None
+
+
+def _live_resolve_report(
+    client, tests, profile, automation_script_format, repo, output_format
+):
+    """Read-only resolve+diff pass: per case create/update/skip/fail.
+
+    Prints one line per case; for updates, the field-level diff is printed
+    below it (``field: old → new``, truncated). Makes no writes.
+    """
+
+    report = UpsertReport(dry_run=True)
+    matched = unmatched = 0
+    for test in tests:
+        label = f"{test.module}::{test.name}"
+        try:
+            fields = build_case_payload(
+                test,
+                profile,
+                automation_script_format=automation_script_format,
+                repo=repo,
+            )
+            key = resolve_case_key(client, test, profile)
+        except Exception as exc:  # noqa: BLE001 — collect, continue per test
+            report.failed.append((test, str(exc)))
+            if output_format == "text":
+                click.echo(f"  FAIL {label} — {exc}", err=True)
+            continue
+        if not key:
+            unmatched += 1
+            report.created.append((test, None))
+            if output_format == "text":
+                click.echo(f"  CREATE {label}")
+            continue
+        matched += 1
+        stored = client.get_issue(key, fields=case_fetch_fields(profile)) or {}
+        diff = diff_fields(fields, stored.get("fields") or {})
+        for field_name, reason in diff.kept:
+            report.warnings.append((test, f"{key} {field_name}: {reason}"))
+            if output_format == "text":
+                click.echo(f"  WARN kept {field_name} on {key}: {reason}", err=True)
+        if not diff.changes:
+            report.skipped.append((test, f"{key}: no fields differ"))
+            if output_format == "text":
+                click.echo(f"  SKIP {key} ({label}) — no fields differ")
+            continue
+        report.updated.append((test, key))
+        if output_format == "text":
+            click.echo(f"  UPDATE {key} ({label})")
+            for change in diff.changes:
+                click.echo(f"      {change.render(limit=110)}")
+    if output_format == "text":
+        click.echo(f"matched={matched} unmatched={unmatched}")
+    return report
+
+
 def _detect_repo(paths):
     """Detect the upstream repo once (rooted at the first source path)."""
     if not paths:
@@ -88,6 +172,8 @@ def _print_report(report, dry_run):
             click.echo(f"  UPDATED {key} ({test.module}::{test.name})")
     for test, reason in report.skipped:
         click.echo(f"  SKIP {test.module}::{test.name} — {reason}")
+    for test, message in report.warnings:
+        click.echo(f"  WARN {test.module}::{test.name} — {message}", err=True)
     for test, error in report.failed:
         click.echo(f"  FAIL {test.module}::{test.name} — {error}", err=True)
     click.echo(
@@ -206,6 +292,27 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     "{remote}, {ref}, {branch}, {path}, {lineno}, {id}.",
 )
 @click.option(
+    "--junit",
+    "junit_scope",
+    default=None,
+    envvar="BETELJIRA_JUNIT",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Restrict the collected corpus to tests whose (module, function) appear "
+    "in this jUnit XML — e.g. the file produced by the run you want to mirror, "
+    "so only the tests that would be selected for a run are uploaded. Matching "
+    "is by base_id exactly as jUnit↔source correlation works (classname.name "
+    "with the [parametrize-id] suffix stripped); the jUnit must come from the "
+    "same relative invocation path as SOURCE_PATH. Env: BETELJIRA_JUNIT.",
+)
+@click.option(
+    "--resolve",
+    "resolve",
+    is_flag=True,
+    default=False,
+    help="Resolve Test Case keys and print the field-level diff that WOULD be "
+    "written (read-only; Jira credentials required). Zero writes are made.",
+)
+@click.option(
     "--execute",
     "execute",
     is_flag=True,
@@ -219,17 +326,30 @@ def test_case(
     jira_url,
     output_format,
     automation_script_format,
+    junit_scope,
+    resolve,
     execute,
 ):
-    """Create or update Test Cases from docstrings (upsert; idempotent)."""
+    """Create or update Test Cases from docstrings (upsert; idempotent).
+
+    Dry-run (default): when Jira credentials are configured, each collected
+    test is resolved against Jira and the field-level diff that would be
+    written is printed (read-only). Without credentials, an offline estimate
+    is printed instead (every collected test counts as "to create") and is
+    clearly labelled as such. With --execute, only the fields that differ are
+    pushed per case (never a blanket full-payload PUT).
+    """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
     profile.project = project
     tests = _collect(source_path, ())
+    tests = _apply_junit_scope(tests, junit_scope, err=(output_format == "json"))
     repo = _detect_repo(source_path)
 
+    client = _client_or_die(jira_url) if execute or resolve else _try_client(jira_url)
+    live_resolve = client is not None and not execute
+
     if execute:
-        client = _client_or_die(jira_url)
         try:
             report = upsert_cases(
                 client,
@@ -241,7 +361,35 @@ def test_case(
             )
         finally:
             client.close()
+    elif client is not None:
+        # Live, read-only resolve+diff (the default dry-run when Jira
+        # credentials are configured, and always with --resolve).
+        try:
+            if output_format == "text":
+                click.echo("DRY-RUN (live, read-only): no changes made to Jira")
+            report = _live_resolve_report(
+                client,
+                tests,
+                profile,
+                automation_script_format,
+                repo,
+                output_format,
+            )
+        finally:
+            client.close()
     else:
+        if resolve:
+            raise click.ClickException(
+                "--resolve requires Jira credentials (BETELJIRA_JIRA_URL and an "
+                "auth mode; see docs/authentication.md)"
+            )
+        banner = (
+            "OFFLINE ESTIMATE (no Jira credentials configured): counts are NOT "
+            "lookups — nothing was checked against Jira; every collected test is "
+            "counted as to-create. Set BETELJIRA_* (or pass --resolve) for a "
+            "live, read-only resolve+diff."
+        )
+        click.echo(banner, err=(output_format == "json"))
         report = UpsertReport(dry_run=True)
         for test in tests:
             report.created.append((test, None))
@@ -261,7 +409,15 @@ def test_case(
             raise SystemExit(1)
         return
 
-    _print_report(report, dry_run=not execute)
+    if not execute and live_resolve:
+        # Live resolve path already printed per-case lines and warnings;
+        # only the summary line remains.
+        click.echo(
+            f"{len(report.created)} to create, {len(report.updated)} to update, "
+            f"{len(report.skipped)} skipped, {len(report.failed)} failed"
+        )
+    else:
+        _print_report(report, dry_run=not execute)
     if not report.ok:
         raise SystemExit(1)
 
@@ -345,6 +501,20 @@ def test_case(
     "keep their assignee on update.",
 )
 @click.option(
+    "--junit",
+    "junit_scope",
+    default=None,
+    envvar="BETELJIRA_JUNIT",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Restrict the collected source corpus to tests whose (module, function) "
+    "appear in this jUnit XML — so only the tests that would be selected for "
+    "a run are processed (typically the same file passed as JUNIT_PATH). "
+    "Matching is by base_id exactly as jUnit↔source correlation works "
+    "(classname.name with the [parametrize-id] suffix stripped); the jUnit "
+    "must come from the same relative invocation path as SOURCE_PATH. "
+    "Env: BETELJIRA_JUNIT.",
+)
+@click.option(
     "--label", "labels", multiple=True, help="Extra label(s) for results (repeatable)."
 )
 @click.option(
@@ -408,6 +578,7 @@ def test_run(
     automation_script_format,
     output_format,
     execute,
+    junit_scope,
 ):
     """Record jUnit results as Jira Test Results (upsert; idempotent)."""
     profile = _load_profile_or_die(profile_source)
@@ -435,6 +606,7 @@ def test_run(
     )
 
     tests = _collect(source_path, ())
+    tests = _apply_junit_scope(tests, junit_scope, err=(output_format == "json"))
     repo = _detect_repo(source_path)
     outcomes = parse_junit(junit_path)
     matched, unmatched = correlate(outcomes, tests)
@@ -597,6 +769,13 @@ def test_run(
         return
 
     _print_report(report, dry_run=not execute)
+    if output_format == "text":
+        matched_summary = f"matched={len(matched)} unmatched={len(unmatched)}"
+        if execute:
+            matched_summary += f" created={len(report.created)}"
+        else:
+            matched_summary += f" would-create={len(report.created)}"
+        click.echo(matched_summary)
     if not report.ok:
         raise SystemExit(1)
 

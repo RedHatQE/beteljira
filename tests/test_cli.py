@@ -63,7 +63,7 @@ def test_sample():
     assert result.exit_code == 0
     import json
 
-    payloads = json.loads(result.output)
+    payloads = json.loads(result.stdout)
     assert payloads
     assert payloads[0]["summary"] == "Dry-run sample"
     assert payloads[0]["issuetype"] == {"name": "Task"}
@@ -99,7 +99,7 @@ def test_sample():
     assert result.exit_code == 0
     import json
 
-    payloads = json.loads(result.output)
+    payloads = json.loads(result.stdout)
     assert payloads
     payload = payloads[0]
     assert payload["issuetype"] == {"name": "Test Case"}
@@ -221,7 +221,7 @@ def test_sample():
     result = runner.invoke(main, ["test-case", str(tmp_path), "--format", "json"])
     import json
 
-    payloads = json.loads(result.output)
+    payloads = json.loads(result.stdout)
     assert isinstance(payloads, list) and payloads
 
 

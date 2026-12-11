@@ -70,6 +70,29 @@ def parse_junit(path):
     return outcomes
 
 
+def filter_tests_by_junit(tests, junit_path):
+    """Restrict collected tests to those present in a jUnit XML corpus.
+
+    Matching uses exactly the same rule as :func:`correlate` — a collected
+    test is kept iff its ``junit_id`` equals some outcome's ``base_id``
+    (``classname.name`` with the ``[parametrize-id]`` suffix stripped). The
+    jUnit file must be produced with the same relative invocation path as the
+    ``SOURCE_PATH`` arguments passed to beteljira (the collector dotted-paths
+    modules exactly that way).
+
+    Returns ``(kept, filtered_out)`` — two flat lists of TestItem, preserving
+    collection order. Note this drops the *collected* tests not in the jUnit;
+    jUnit outcomes without a collected test are simply ignored here (they are
+    reported as unmatched by ``test-run``'s correlate step).
+    """
+    outcomes = parse_junit(junit_path)
+    base_ids = {outcome.base_id for outcome in outcomes}
+    kept, filtered_out = [], []
+    for test in tests:
+        (kept if test.junit_id in base_ids else filtered_out).append(test)
+    return kept, filtered_out
+
+
 def correlate(outcomes, collected_tests):
     """Match jUnit outcomes to collected tests by base_id.
 
