@@ -33,11 +33,29 @@ $ beteljira validate integration-tests/
 ## 3. Create/update Test Cases (idempotent)
 
 ```console
-$ beteljira test-case integration-tests/ --profile rheltest --execute
+$ beteljira test-case integration-tests/ --profile rheltest            # dry-run: live resolve+diff (read-only)
+$ beteljira test-case integration-tests/ --profile rheltest --execute  # targeted writes only
 ```
 
 Useful for the initial backfill (virt-who) and for gap-filling (rhc has ~93
 tests never tracked).
+
+- Dry-run with credentials prints per case `CREATE`/`UPDATE`/`SKIP`/`FAIL`;
+  for updates the field-level diff (`field: old → new`) is printed. Zero
+  writes are made. Without credentials, an offline estimate is printed and
+  clearly labelled (nothing is checked against Jira).
+- Updates PUT only the fields that differ against the stored case — steps are
+  written as an ADF table document, and the AssignedTeam docstring value is
+  remapped through `[case].assigned_team_aliases` when it is not a valid
+  RHELTEST option.
+- **Scoped upload**: pass `--junit <junit.xml>` (env `BETELJIRA_JUNIT`) to
+  restrict the corpus to the tests present in that jUnit — e.g. the tier1
+  junit from the compose — instead of "the whole suite" or marker tricks.
+
+```console
+$ beteljira test-case integration-tests/ --profile rheltest \
+    --junit /path/to/junit-x86_64.xml --execute
+```
 
 ## 4. Record results after a test run
 
@@ -51,6 +69,11 @@ $ beteljira test-run junit.xml integration-tests/ --profile rheltest \
 
 - fixVersion is derived from `--compose` (RHEL-10.4-… → `rhel-10.4`; `-updates`
   composes → `.z`). Override with `--fix-version`.
+- `--junit /path/to/junit.xml` restricts the source corpus to the tests that
+  jUnit contains (same as the file passed as `JUNIT_PATH`) — upload only the
+  tests a run would select.
+- The final summary line prints `matched=N unmatched=M` (plus `would-create=K`
+  or `created=K`).
 - Architecture defaults to the host arch.
 - `--test-cycle` records the CTC label; `--label` adds more (e.g. `FIPS_MODE`).
 - `--component-version` records the NVR under test.
@@ -64,10 +87,10 @@ $ beteljira test-run junit.xml integration-tests/ --profile rheltest \
 | `:id:` | customfield_10591 |
 | `:title:` | summary |
 | `:description:` | description (ADF) |
-| `:steps:` / `:expectedresults:` | customfield_11498 (wiki table) |
+| `:steps:` / `:expectedresults:` | customfield_11498 (ADF table) |
 | `:casecomponent:` | components |
 | `:caseautomation:` / `:caseposneg:` | labels |
-| `:subsystemteam:` | AssignedTeam (customfield_10606) |
+| `:subsystemteam:` | AssignedTeam (customfield_10606) — docstring values that are not valid options are remapped via `[case].assigned_team_aliases` (e.g. `rhel-sst-csi-client-tools` → `subs-client-tools-null`) |
 | `:tags: Tier N` | Tier (customfield_11499) |
 | `:reference:` | External issue URL (customfield_10766) |
 | source blob+line link (auto-detected at upload time) | automation URL (customfield_10933) |
@@ -93,8 +116,9 @@ combination instead of piling up subtasks.
 ## Troubleshooting
 
 - **"No matching Test Case found"** — the test's `:id:` isn't in
-  customfield_10591 on any RHELTEST Test Case. Run `test-case --execute`
-  first (or check for placeholder IDs in the docstring).
+  customfield_10591 on any RHELTEST Test Case. Run `test-case --resolve`
+  first to see the per-case outcome (and the exact diff that would be
+  written) before `--execute` (or check for placeholder IDs in the docstring).
 - **"HTTP 403"** — your bot account can't create issues in RHELTEST. Ask the
   working group to grant Create/Edit + transition permissions, same as the
   subscription-manager integration uses.

@@ -30,12 +30,15 @@ from = "id"                   # docstring field holding the key value
 [case]
 summary = "{title}"
 description = "description"                  # docstring field -> ADF paragraph
-test_steps = "customfield_11498"             # wiki table of steps/expected results
-test_steps_format = "table"                  # wiki table; "text" = numbered text
+test_steps = "customfield_11498"             # ADF table of steps/expected results
+test_steps_format = "table"                  # "table" = ADF table document; "text" = numbered text;
+                                              # "wiki" = legacy wiki-markup (not accepted by RHELTEST)
 components = "casecomponent"                 # docstring field -> Jira components (comma/newline split)
 labels = ["caseautomation", "caseposneg"]    # docstring fields -> Jira labels (verbatim)
 assigned_team_field = "customfield_10606"    # AssignedTeam option field
 assigned_team_from = "subsystemteam"         # docstring field supplying the option value
+# optional: map docstring team values that are not valid options to the valid one
+# assigned_team_aliases = { "rhel-sst-csi-client-tools" = "subs-client-tools-null" }
 tier_field = "customfield_11499"             # Tier option; parsed from :tags: 'Tier 1'
 external_url_field = "customfield_10766"     # link to the old system (e.g. Polarion)
 external_url_from = "reference"
@@ -79,6 +82,27 @@ Available in any `{...}` in templates:
 - `{remote}` / `{ref}` / `{branch}` — upstream repo HTTPS remote (normalized
   from SSH), the commit SHA at upload time (`{ref}`), and the branch name;
   only available for the automation URL template
+
+## AssignedTeam aliases
+
+Single-select option fields reject values that are not defined options
+(HTTP 400). When the docstring's team value is not the option's name, map it
+with `[case].assigned_team_aliases` (a TOML inline table or `[case.assigned_team_aliases]`
+sub-table):
+
+```toml
+[case]
+assigned_team_aliases = { "rhel-sst-csi-client-tools" = "subs-client-tools-null" }
+```
+
+- Applied at payload-build time; matching is exact first, then
+  case-insensitive on whitespace-trimmed keys.
+- Applied aliases are logged (once per value per process).
+- A value with **no** matching alias and an alias map configured is sent
+  **verbatim** (Jira will reject it) with a WARN listing the known aliases —
+  extend the map instead of working around per-test values.
+- With no alias map configured, the docstring value is passed through
+  unchanged (vanilla Jira instances are unaffected).
 
 ## Automation / source URL
 
