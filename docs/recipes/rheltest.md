@@ -70,7 +70,7 @@ $ beteljira test-run junit.xml integration-tests/ --profile rheltest \
 | `:subsystemteam:` | AssignedTeam (customfield_10606) |
 | `:tags: Tier N` | Tier (customfield_11499) |
 | `:reference:` | External issue URL (customfield_10766) |
-| source path + line | automation URL (customfield_10933) |
+| source blob+line link (auto-detected at upload time) | automation URL (customfield_10933) |
 
 **Test Result** (via `test-run`):
 

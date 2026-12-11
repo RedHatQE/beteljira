@@ -74,7 +74,10 @@ class Profile:
     case_external_url_field: str = ""
     case_external_url_from: str = "reference"
     case_automation_url_field: str = ""
-    case_automation_url_template: str = "{path}#{lineno}"
+    # Empty means: auto-detect a blob+line link from the test's git repo at
+    # upload time. Set explicitly to force a template ({remote}, {ref},
+    # {branch}, {path}, {lineno}, {id} placeholders).
+    case_automation_url_template: str = ""
 
     # Test result field mappings
     result_summary_template: str = "{classname}.{name}"
@@ -190,9 +193,7 @@ def _build_profile(name, data):
     profile.case_external_url_field = case.get("external_url_field", "")
     profile.case_external_url_from = case.get("external_url_from", "reference")
     profile.case_automation_url_field = case.get("automation_url_field", "")
-    profile.case_automation_url_template = case.get(
-        "automation_url_template", "{path}#{lineno}"
-    )
+    profile.case_automation_url_template = case.get("automation_url_template", "")
 
     profile.result_summary_template = result.get(
         "summary", profile.result_summary_template

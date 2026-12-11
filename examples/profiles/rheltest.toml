@@ -31,8 +31,10 @@ assigned_team_from = "subsystemteam"
 tier_field = "customfield_11499"           # Tier option 0-3, parsed from :tags: Tier N
 external_url_field = "customfield_10766"   # legacy Polarion URL
 external_url_from = "reference"
-automation_url_field = "customfield_10933" # source URL (git forge blob link)
-automation_url_template = "{path}#{lineno}"
+automation_url_field = "customfield_10933" # source URL (git forge blob link; auto-detected at upload time)
+# automation_url_template unset on purpose: auto-detect. Set it (or pass
+# --automation-script-format) to force a template; placeholders:
+# {remote} {ref} {branch} {path} {lineno} {id}
 
 [result]
 summary = "{classname}.{name}"

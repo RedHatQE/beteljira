@@ -39,8 +39,11 @@ assigned_team_from = "subsystemteam"         # docstring field supplying the opt
 tier_field = "customfield_11499"             # Tier option; parsed from :tags: 'Tier 1'
 external_url_field = "customfield_10766"     # link to the old system (e.g. Polarion)
 external_url_from = "reference"
-automation_url_field = "customfield_10933"   # source URL
-automation_url_template = "{path}#{lineno}"
+automation_url_field = "customfield_10933"   # source URL (auto-detected blob+line link; see below)
+# automation_url_template intentionally unset: beteljira auto-detects a
+# blob+line link to the test's def line, pinned to the current commit SHA,
+# from the tests' git remote at upload time. Set it (or pass
+# --automation-script-format) to force a template.
 
 [result]
 summary = "{classname}.{name}"               # {classname} = Class or module leaf, {name} = test name
@@ -71,7 +74,35 @@ Available in any `{...}` in templates:
 - `{classname}` — pytest class or module leaf name
 - `{name}` — the test function name
 - `{signature}` — dotted `module.Class.test_method`
-- `{path}` / `{lineno}` — source location
+- `{path}` / `{lineno}` — source location (`{path}` is repo-root-relative,
+  forward slashes; `{lineno}` is the `def` line)
+- `{remote}` / `{ref}` / `{branch}` — upstream repo HTTPS remote (normalized
+  from SSH), the commit SHA at upload time (`{ref}`), and the branch name;
+  only available for the automation URL template
+
+## Automation / source URL
+
+`case.automation_url_field` (e.g. RHELTEST's `customfield_10933`, "URL") is
+refreshed on **every** upload with a best-attempt link to the test's source:
+
+- Default: auto-detect from the tests' git checkout
+  (`git -C <source path> remote get-url origin`), normalize SSH → HTTPS, and
+  emit `{remote}/blob/{ref}/{path}#L{lineno}` (GitHub),
+  `{remote}/-/blob/{ref}/{path}#L{lineno}` (GitLab), or the GitHub shape for
+  unknown hosts (with a NOTE). `{ref}` is the current commit SHA — an
+  immutable best-attempt link at time of upload — falling back to the
+  branch name if the SHA cannot be detected.
+- Override: `--automation-script-format` (flag) or
+  `case.automation_url_template` (profile) wins over auto-detection and is
+  used verbatim, with `{remote}`, `{ref}`, `{branch}`, `{path}`, `{lineno}`,
+  `{id}` available as placeholders. The flag wins over the profile key.
+- `test-run --execute` PUTs the case's automation URL field only when the
+  stored value differs (it does one read per resolved case to compare).
+  `test-run` dry-run never touches Jira; it prints the computed URL per
+  matched test instead. `test-case` rebuilds the payload (and refreshes the
+  field) on every run.
+- If no git repo can be detected in auto mode, the field is left unset —
+  a broken relative link is never written.
 
 ## Lookup strategies
 

@@ -14,6 +14,7 @@ from beteljira.fields import (
 )
 from beteljira.jiraclient import JiraClientError, jql_escape
 from beteljira.parser import pair_steps
+from beteljira.sourceurl import compute_source_url
 
 
 @dataclass
@@ -35,8 +36,12 @@ def _split_flags(value):
     return split_list(value)
 
 
-def build_case_payload(test, profile, *, automation_script_format="{path}#{lineno}"):
-    """Build the Jira 'fields' dict for a Test Case from a collected test."""
+def build_case_payload(test, profile, *, automation_script_format=None, repo=None):
+    """Build the Jira 'fields' dict for a Test Case from a collected test.
+
+    ``automation_script_format`` overrides the profile's template and the
+    auto-detected blob+line link; see :func:`beteljira.sourceurl.compute_source_url`.
+    """
     context = docstring_context(test)
     fields = {}
 
@@ -95,13 +100,14 @@ def build_case_payload(test, profile, *, automation_script_format="{path}#{linen
             fields[profile.case_external_url_field] = str(external)
 
     if profile.case_automation_url_field:
-        url_context = dict(context)
-        url_context["path"] = test.module
-        url_context["lineno"] = str(test.lineno)
-        fields[profile.case_automation_url_field] = render_template(
-            automation_script_format,
-            url_context,
+        url, _note = compute_source_url(
+            test,
+            profile,
+            automation_script_format=automation_script_format,
+            repo=repo,
         )
+        if url:
+            fields[profile.case_automation_url_field] = url
 
     issue_type_id = profile.case_type.id
     fields["issuetype"] = (
@@ -154,18 +160,29 @@ def resolve_case_key(client, test, profile):
 
 
 def upsert_cases(
-    client, tests, profile, *, dry_run=True, automation_script_format="{path}#{lineno}"
+    client,
+    tests,
+    profile,
+    *,
+    dry_run=True,
+    automation_script_format=None,
+    repo=None,
 ):
     """Create or update Test Cases for collected tests.
 
     If ``client`` is None and ``dry_run`` is True, no Jira calls are made —
-    payloads are returned for inspection.
+    payloads are returned for inspection. The automation/source URL field is
+    rebuilt on every call, so an update re-points it at the best link known
+    at time of upload.
     """
     report = UpsertReport(dry_run=dry_run)
 
     for test in tests:
         fields = build_case_payload(
-            test, profile, automation_script_format=automation_script_format
+            test,
+            profile,
+            automation_script_format=automation_script_format,
+            repo=repo,
         )
         try:
             if dry_run:
@@ -185,3 +202,41 @@ def upsert_cases(
             report.failed.append((test, str(exc)))
 
     return report
+
+
+def refresh_automation_url(
+    client,
+    case_key,
+    test,
+    profile,
+    *,
+    automation_script_format=None,
+    repo=None,
+):
+    """Best-attempt refresh of the case's automation/source URL field.
+
+    PUTs ``{customfield_N: url}`` only when the stored value differs from the
+    freshly computed one ("only changed fields" discipline). Returns
+    ``(status, url, note)`` with status one of ``updated``, ``unchanged``,
+    ``skipped`` (field not configured) or ``unavailable`` (no URL could be
+    computed — Jira is not touched in that case). ``note`` carries a
+    human-readable remark (e.g. unknown forge host) or None.
+    """
+    field = profile.case_automation_url_field
+    if not field:
+        return "skipped", None, None
+    url, note = compute_source_url(
+        test,
+        profile,
+        automation_script_format=automation_script_format,
+        repo=repo,
+    )
+    if not url:
+        return "unavailable", None, note
+    issue = client.get_issue(case_key, fields=[field]) or {}
+    current = (issue.get("fields") or {}).get(field)
+    current = current.strip() if isinstance(current, str) else str(current or "")
+    if current == url:
+        return "unchanged", url, note
+    client.update_issue(case_key, {field: url})
+    return "updated", url, note

@@ -11,9 +11,11 @@ from beteljira import __version__
 from beteljira.collector import collect_tests, flatten_tests
 from beteljira.junit import correlate, parse_junit
 from beteljira.profile import ProfileError, load_profile
+from beteljira.sourceurl import compute_source_url, detect_repo
 from beteljira.testcases import (
     UpsertReport,
     build_case_payload,
+    refresh_automation_url,
     resolve_case_key,
     upsert_cases,
 )
@@ -63,6 +65,13 @@ def _collect(paths, ignore_paths):
     for path in paths:
         collected.update(collect_tests(path, ignore_paths=ignore_paths or None))
     return flatten_tests(collected)
+
+
+def _detect_repo(paths):
+    """Detect the upstream repo once (rooted at the first source path)."""
+    if not paths:
+        return None
+    return detect_repo(paths[0])
 
 
 def _print_report(report, dry_run):
@@ -191,8 +200,10 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
 @click.option(
     "--automation-script-format",
     "automation_script_format",
-    default="{path}#{lineno}",
-    help="URL template for the automation script (default: {path}#{lineno}).",
+    default=None,
+    help="URL template for the automation script field. Default: auto-detect a "
+    "blob+line link from the tests' git remote (commit SHA ref). Placeholders: "
+    "{remote}, {ref}, {branch}, {path}, {lineno}, {id}.",
 )
 @click.option(
     "--execute",
@@ -215,6 +226,7 @@ def test_case(
     project = _project_or_die(profile, project_option)
     profile.project = project
     tests = _collect(source_path, ())
+    repo = _detect_repo(source_path)
 
     if execute:
         client = _client_or_die(jira_url)
@@ -225,6 +237,7 @@ def test_case(
                 profile,
                 dry_run=False,
                 automation_script_format=automation_script_format,
+                repo=repo,
             )
         finally:
             client.close()
@@ -236,7 +249,10 @@ def test_case(
     if output_format == "json":
         payloads = [
             build_case_payload(
-                t, profile, automation_script_format=automation_script_format
+                t,
+                profile,
+                automation_script_format=automation_script_format,
+                repo=repo,
             )
             for t in tests
         ]
@@ -325,6 +341,15 @@ def test_case(
     help="Extra 'Key=Value' row for the result description table (repeatable).",
 )
 @click.option(
+    "--automation-script-format",
+    "automation_script_format",
+    default=None,
+    help="URL template for the case's automation script field (refreshed on the "
+    "Test Case at upload time). Default: auto-detect a blob+line link from the "
+    "tests' git remote (commit SHA ref). Placeholders: {remote}, {ref}, {branch}, "
+    "{path}, {lineno}, {id}.",
+)
+@click.option(
     "--resolve",
     "resolve",
     is_flag=True,
@@ -366,6 +391,7 @@ def test_run(
     labels,
     extra_properties,
     resolve,
+    automation_script_format,
     output_format,
     execute,
 ):
@@ -395,6 +421,7 @@ def test_run(
     )
 
     tests = _collect(source_path, ())
+    repo = _detect_repo(source_path)
     outcomes = parse_junit(junit_path)
     matched, unmatched = correlate(outcomes, tests)
     if unmatched:
@@ -422,6 +449,52 @@ def test_run(
             if client is not None:
                 item.case_key = resolve_case_key(client, test, profile)
             items.append(item)
+
+        seen_notes = set()
+        if execute:
+            # Best-attempt refresh of the Test Case source URL field
+            # (cf[10933]-style): PUT only when the stored value differs.
+            for item in items:
+                if not item.case_key:
+                    continue
+                status, url, note = refresh_automation_url(
+                    client,
+                    item.case_key,
+                    item.test,
+                    profile,
+                    automation_script_format=automation_script_format,
+                    repo=repo,
+                )
+                if note and note not in seen_notes:
+                    seen_notes.add(note)
+                    click.echo(f"  NOTE {note}", err=True)
+                if status == "updated":
+                    click.echo(
+                        f"  URL REFRESHED {item.case_key} "
+                        f"({item.test.module}::{item.test.name}) -> {url}"
+                    )
+                elif status == "unavailable":
+                    click.echo(
+                        f"  WARN could not compute source URL for "
+                        f"{item.test.module}::{item.test.name}; case URL field left unchanged",
+                        err=True,
+                    )
+        elif output_format == "text":
+            # Dry-run: never touch Jira, but show the computed link per
+            # matched case to aid review.
+            for item in items:
+                url, note = compute_source_url(
+                    item.test,
+                    profile,
+                    automation_script_format=automation_script_format,
+                    repo=repo,
+                )
+                click.echo(
+                    f"  URL {item.test.module}::{item.test.name} -> {url or '<unavailable>'}"
+                )
+                if note and note not in seen_notes:
+                    seen_notes.add(note)
+                    click.echo(f"  NOTE {note}", err=True)
 
         if execute:
             report = upsert_results(client, items, profile, run, dry_run=False)
