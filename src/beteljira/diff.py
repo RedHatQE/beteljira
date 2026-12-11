@@ -19,8 +19,9 @@ Comparison rules (canonical form):
 * **Option objects** (``{"value": ...}``) compare on ``value`` only (Tier,
   AssignedTeam, Architecture, ...).
 * **Component/version-like objects** (``{"name": ...}``) compare on ``name``.
-* **Issue types** compare on ``id`` when both sides have one, else on the
-  lower-cased ``name``.
+* **Issue types** compare on the lower-cased ``name`` when present (Jira
+  echoes id and name together; beteljira payloads typically carry the name),
+  else on ``id``.
 * Everything else falls back to a deterministic JSON rendering.
 
 When the stored value cannot be canonicalized (unexpected shape — e.g. an
@@ -125,9 +126,12 @@ def _canon(field_name, value):
                 return "opt:" + _canon(field_name, inner)
             return "opt:" + _ws(inner)
         if field_name == "issuetype":
-            if value.get("id") not in (None, ""):
-                return f"itype:{value['id']}"
-            return "itype:" + _ws(value.get("name", "")).lower()
+            # Jira echoes the full issue-type object (id AND name); beteljira
+            # payloads carry only one of them. Compare on the lower-cased name
+            # when present (stable across id-less profiles), else on the id.
+            if value.get("name"):
+                return "itype:" + _ws(value["name"]).lower()
+            return f"itype:{value.get('id')}"
         if isinstance(value.get("name"), str):
             # Component/version-like object: identity is the name.
             return "name:" + _ws(value["name"])

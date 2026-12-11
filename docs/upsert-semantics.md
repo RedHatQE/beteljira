@@ -37,7 +37,8 @@ Comparison rules (canonical form):
 - **Lists** compare as sets (e.g. labels, components).
 - **Option objects** (`{"value": ...}` — Tier, AssignedTeam, Architecture)
   compare on `value`; **component/version objects** on `name`; **issue
-  types** on `id` (falling back to lower-cased `name`).
+  types** on the lower-cased `name` when present (Jira echoes id and name
+  together; beteljira payloads typically carry the name), else on `id`.
 
 Conservative rule: when the stored value cannot be canonicalized (unexpected
 shape), the stored value is **kept**, the field is not written, and a WARN

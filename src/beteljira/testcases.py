@@ -199,7 +199,7 @@ def build_case_payload(test, profile, *, automation_script_format=None, repo=Non
 def case_fetch_fields(profile):
     """Field ids to GET when diffing a stored Test Case against a payload."""
 
-    fields = ["summary", "description", "components", "labels"]
+    fields = ["summary", "description", "components", "labels", "issuetype"]
     for candidate in (
         profile.case_test_steps_field,
         profile.case_tier_field,

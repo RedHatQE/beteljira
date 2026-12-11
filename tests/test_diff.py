@@ -86,14 +86,27 @@ def test_option_objects_compare_on_value():
     )
 
 
-def test_issuetype_compares_on_id():
+def test_issuetype_compares_on_name_when_present():
     stored = {
         "self": "https://x",
         "id": "10239",
         "name": "Test Case",
         "subtask": False,
     }
+    # beteljira name-only payload vs full stored object: equal
     assert canonical_value("issuetype", stored) == canonical_value(
+        "issuetype", {"name": "Test Case"}
+    )
+    # case-insensitive name comparison
+    assert canonical_value("issuetype", stored) == canonical_value(
+        "issuetype", {"name": "test case"}
+    )
+    # different type differs
+    assert canonical_value("issuetype", stored) != canonical_value(
+        "issuetype", {"name": "Test Result"}
+    )
+    # id-only sides still compare on id
+    assert canonical_value("issuetype", {"id": "10239"}) == canonical_value(
         "issuetype", {"id": "10239"}
     )
 

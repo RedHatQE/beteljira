@@ -200,6 +200,52 @@ def test_live_resolve_reports_create_update_skip(tmp_path, capsys):
     assert client.update_calls == []  # read-only: nothing written
 
 
+def test_case_fetch_fields_includes_issuetype():
+    from beteljira.testcases import case_fetch_fields
+
+    profile = load_builtin_profile("rheltest")
+    fields = case_fetch_fields(profile)
+    for required in (
+        "summary",
+        "description",
+        "components",
+        "labels",
+        "issuetype",
+        "customfield_11498",
+        "customfield_11499",
+        "customfield_10606",
+        "customfield_10933",
+        "customfield_10766",
+        "customfield_10591",
+    ):
+        assert required in fields
+
+
+def test_live_resolve_no_issuetype_diff_when_stored_matches(tmp_path, capsys):
+    """Jira echoes the full issue-type object; compare is by id, so no diff."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    from beteljira.testcases import upsert_cases
+
+    upsert_cases(client, tests[:1], profile, dry_run=False)
+    client.update_calls.clear()
+    key = next(iter(client.issues))
+    client.issues[key]["fields"]["issuetype"] = {
+        "self": "https://redhat.atlassian.net/rest/api/3/issuetype/10239",
+        "id": "10239",
+        "name": "Test Case",
+        "subtask": False,
+        "description": "A test case",
+    }
+
+    report = _live_resolve_report(client, tests[:1], profile, None, None, "text")
+    out = capsys.readouterr().out
+    assert "issuetype: " not in out  # no field-level diff line
+    assert "SKIP" in out or report.updated == []
+
+
 def test_live_resolve_prints_field_level_diff(tmp_path, capsys):
     profile = load_builtin_profile("rheltest")
     profile.project = "RHELTEST"
