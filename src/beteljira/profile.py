@@ -61,7 +61,8 @@ class Profile:
         "description"  # docstring field, plain text ADF paragraph
     )
     case_test_steps_field: str = ""  # e.g. customfield_11498 (empty = skip)
-    case_test_steps_format: str = "table"  # 'table' | 'text'
+    # 'table' (ADF table document) | 'text' (numbered text) | 'wiki' (legacy wiki-markup table)
+    case_test_steps_format: str = "table"
     case_components_from: str = (
         ""  # docstring field whose (\n, or ,)-separated values become components
     )
@@ -70,6 +71,10 @@ class Profile:
     )  # docstring fields copied to labels (split on comma)
     case_assigned_team_field: str = ""
     case_assigned_team_from: str = ""
+    # Alias map applied at payload-build time to the AssignedTeam value,
+    # e.g. {"rhel-sst-csi-client-tools" = "subs-client-tools-null"} when the
+    # docstring carries a team name that is not a valid AssignedTeam option.
+    case_assigned_team_aliases: dict = field(default_factory=dict)
     case_tier_field: str = ""
     case_external_url_field: str = ""
     case_external_url_from: str = "reference"
@@ -185,10 +190,29 @@ def _build_profile(name, data):
     profile.case_test_steps_format = case.get(
         "test_steps_format", profile.case_test_steps_format
     )
+    if profile.case_test_steps_format not in ("table", "text", "wiki"):
+        raise ProfileError(
+            "[case].test_steps_format must be one of 'table' (ADF table document), "
+            f"'text' (numbered text) or 'wiki' (legacy wiki-markup table); "
+            f"got {profile.case_test_steps_format!r}"
+        )
     profile.case_components_from = case.get("components", profile.case_components_from)
     profile.case_labels_from = list(case.get("labels", profile.case_labels_from))
     profile.case_assigned_team_field = case.get("assigned_team_field", "")
     profile.case_assigned_team_from = case.get("assigned_team_from", "")
+    aliases = case.get("assigned_team_aliases", {}) or {}
+    if not isinstance(aliases, dict):
+        raise ProfileError(
+            f"[case].assigned_team_aliases must be a table of string = string, "
+            f"got {type(aliases).__name__}"
+        )
+    for alias_key, alias_value in aliases.items():
+        if not isinstance(alias_key, str) or not isinstance(alias_value, str):
+            raise ProfileError(
+                "[case].assigned_team_aliases keys and values must be strings "
+                f"(got {alias_key!r} = {alias_value!r})"
+            )
+    profile.case_assigned_team_aliases = dict(aliases)
     profile.case_tier_field = case.get("tier_field", "")
     profile.case_external_url_field = case.get("external_url_field", "")
     profile.case_external_url_from = case.get("external_url_from", "reference")

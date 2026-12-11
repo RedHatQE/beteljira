@@ -76,10 +76,10 @@ def test_rheltest_case_payload_fields(tmp_path):
         payload["customfield_10933"]
         == f"https://example.test/{test.module}#{test.lineno}"
     )
-    assert (
-        "| 1 | Do the first thing | The first thing works |"
-        in payload["customfield_11498"]
+    assert payload["customfield_11498"].get("type") == "doc", (
+        "case steps must be written as an ADF document"
     )
+    assert "Do the first thing" in _adf_text(payload["customfield_11498"])
 
 
 def test_basic_case_payload_standard_fields_only(tmp_path):

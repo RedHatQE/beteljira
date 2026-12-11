@@ -26,6 +26,49 @@ def paragraph(*nodes):
     return {"type": "paragraph", "content": list(nodes)}
 
 
+def hard_break():
+    return {"type": "hardBreak"}
+
+
+def _inline_nodes(text):
+    """Inline nodes for cell/paragraph text: '\\n' becomes a hardBreak node."""
+
+    parts = str(text).split("\n")
+    nodes = []
+    for index, part in enumerate(parts):
+        if index:
+            nodes.append(hard_break())
+        if part:
+            nodes.append(text_node(part))
+    if not nodes:
+        nodes.append(text_node(" "))
+    return nodes
+
+
+def adf_plain_text(value):
+    """Extract the human-readable text from an ADF document (or a plain string)."""
+
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    out = []
+
+    def walk(node):
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "hardBreak":
+            out.append("\n")
+        text = node.get("text")
+        if isinstance(text, str):
+            out.append(text)
+        for child in node.get("content") or []:
+            walk(child)
+
+    walk(value)
+    return "".join(out)
+
+
 def text_document(*paragraphs):
     return {"version": 1, "type": "doc", "content": list(paragraphs)}
 
@@ -52,7 +95,7 @@ def table(headers, rows):
         return {
             "type": cell_type,
             "attrs": {},
-            "content": [paragraph(text_node(text))],
+            "content": [paragraph(*_inline_nodes(text))],
         }
 
     content = [
@@ -68,3 +111,9 @@ def table(headers, rows):
         "attrs": {"isNumberColumnEnabled": False, "layout": "default"},
         "content": content,
     }
+
+
+def table_document(headers, rows):
+    """Full ADF document wrapping a single table (for ADF table fields)."""
+
+    return text_document(table(headers, rows))

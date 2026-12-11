@@ -22,6 +22,7 @@ class FakeJira:
         self.next_id = 1000
         self.created_keys = []
         self.updated_keys = []
+        self.update_calls = []
         self.transition_calls = []
         self.search_queries = []
 
@@ -71,6 +72,7 @@ class FakeJira:
     def update_issue(self, key, fields):
         self.issues[key]["fields"].update(fields)
         self.updated_keys.append(key)
+        self.update_calls.append((key, dict(fields)))
 
     def transition_issue(self, key, transition_id):
         self.transition_calls.append((key, str(transition_id)))
@@ -124,7 +126,54 @@ def test_upsert_cases_idempotent(tmp_path):
     assert len(first.created) == len(tests)
     second = upsert_cases(client, tests, profile, dry_run=False)
     assert second.created == []
-    assert len(second.updated) == len(tests)
+    assert second.updated == []
+    # Targeted writes: when nothing differs nothing is PUT at all.
+    assert client.update_calls == []
+    assert len(second.skipped) == len(tests)
+
+
+def test_update_pushes_only_differing_fields(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    created = upsert_cases(client, tests, profile, dry_run=False)
+    assert len(created.created) == len(tests)
+    client.update_calls.clear()
+
+    # Drift exactly one field on exactly one stored case.
+    target_key = created.created[0][1]
+    client.issues[target_key]["fields"]["summary"] = "drifted summary"
+
+    second = upsert_cases(client, tests, profile, dry_run=False)
+    assert len(second.updated) == 1
+    assert second.updated[0][1] == target_key
+    changed_fields = set(client.update_calls[0][1])
+    assert changed_fields == {"summary"}
+
+
+def test_update_steps_field_adf_roundtrip_is_not_a_spurious_diff(tmp_path):
+    """A case created by beteljira (ADF steps) compares equal to itself."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    upsert_cases(client, tests, profile, dry_run=False)
+    client.update_calls.clear()
+
+    # Simulate Jira echoing the document with cosmetic differences: extra
+    # table attrs and non-normalized text spacing must not count as changes.
+    for issue in client.issues.values():
+        steps = issue["fields"].get("customfield_11498")
+        if steps:
+            steps["content"][0]["attrs"] = {
+                "isNumberColumnEnabled": True,
+                "layout": "wide",
+            }
+
+    second = upsert_cases(client, tests, profile, dry_run=False)
+    assert second.updated == []
+    assert client.update_calls == []
 
 
 def test_ambiguous_lookup_raises(tmp_path):

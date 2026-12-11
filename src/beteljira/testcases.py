@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build and upsert Test Case issues from collected tests."""
 
+import logging
 from dataclasses import dataclass, field
 
-from beteljira.adf import plain_text_document
+from beteljira.adf import plain_text_document, table_document
+from beteljira.diff import canonical_value, diff_fields
 from beteljira.fields import (
     docstring_context,
     parse_tier,
@@ -16,6 +18,49 @@ from beteljira.jiraclient import JiraClientError, jql_escape
 from beteljira.parser import pair_steps
 from beteljira.sourceurl import compute_source_url
 
+logger = logging.getLogger(__name__)
+
+# Alias mappings already logged this process (dedupe noisy per-test warnings).
+_alias_notes_logged = set()
+
+
+def steps_adf_document(pairs):
+    """ADF document for the case Test Steps field (customfield_11498 on RHELTEST).
+
+    Same shape as the result-side ADF writes: a document wrapping a single
+    table with columns ``# | Step | Expected Result``.
+    """
+
+    headers = ["#", "Step", "Expected Result"]
+    rows = [
+        [str(index + 1), step, result] for index, (step, result) in enumerate(pairs)
+    ]
+    return table_document(headers, rows)
+
+
+def apply_assigned_team_alias(team, aliases):
+    """Apply the profile's AssignedTeam alias map to ``team``.
+
+    Returns ``(value, note)`` where ``note`` is one of:
+
+    * ``"applied"`` — the value was rewritten via the alias map (exact or
+      case-insensitive key match);
+    * ``"unknown"`` — an alias map is configured but no entry matches, so the
+      docstring value is passed through verbatim (Jira may reject it);
+    * ``None`` — no alias map configured (value passed through verbatim).
+    """
+
+    normalized = str(team).strip()
+    if not aliases:
+        return normalized, None
+    if normalized in aliases:
+        return aliases[normalized], "applied"
+    lowered = normalized.lower()
+    for key, value in aliases.items():
+        if key.strip().lower() == lowered:
+            return value, "applied"
+    return normalized, "unknown"
+
 
 @dataclass
 class UpsertReport:
@@ -23,6 +68,8 @@ class UpsertReport:
     updated: list = field(default_factory=list)
     skipped: list = field(default_factory=list)  # (test, reason)
     failed: list = field(default_factory=list)  # (test, error message)
+    # (test, message) for conservative decisions (e.g. stored value kept unread).
+    warnings: list = field(default_factory=list)
     dry_run: bool = True
 
     @property
@@ -60,7 +107,10 @@ def build_case_payload(test, profile, *, automation_script_format=None, repo=Non
         expected = context.get("expectedresults")
         pairs = pair_steps(steps, expected)
         if pairs:
-            if profile.case_test_steps_format == "table":
+            steps_format = profile.case_test_steps_format
+            if steps_format == "table":
+                fields[steps_text_field] = steps_adf_document(pairs)
+            elif steps_format == "wiki":
                 fields[steps_text_field] = wiki_table(
                     ["#", "Step", "Expected Result"],
                     [
@@ -68,7 +118,7 @@ def build_case_payload(test, profile, *, automation_script_format=None, repo=Non
                         for index, (step, result) in enumerate(pairs)
                     ],
                 )
-            else:
+            else:  # 'text'
                 fields[steps_text_field] = "\n".join(
                     f"{i + 1}. {s} => {e}" for i, (s, e) in enumerate(pairs)
                 )
@@ -87,7 +137,37 @@ def build_case_payload(test, profile, *, automation_script_format=None, repo=Non
     if profile.case_assigned_team_field and profile.case_assigned_team_from:
         team = context.get(profile.case_assigned_team_from)
         if team:
-            fields[profile.case_assigned_team_field] = {"value": str(team)}
+            value, note = apply_assigned_team_alias(
+                team, profile.case_assigned_team_aliases
+            )
+            if note == "applied":
+                marker = (str(team).strip(), value)
+                if marker not in _alias_notes_logged:
+                    _alias_notes_logged.add(marker)
+                    logger.warning(
+                        "assigned_team alias applied: %r -> %r "
+                        "(profile [case].assigned_team_aliases)",
+                        marker[0],
+                        marker[1],
+                    )
+            elif note == "unknown":
+                marker = ("unknown", str(team).strip())
+                if marker not in _alias_notes_logged:
+                    _alias_notes_logged.add(marker)
+                    logger.warning(
+                        "AssignedTeam %r is not in [case].assigned_team_aliases "
+                        "(known aliases: %s); sending the docstring value "
+                        "verbatim — Jira may reject it (HTTP 400). Add an alias "
+                        "to the profile.",
+                        str(team).strip(),
+                        ", ".join(
+                            f"{key!r} -> {val!r}"
+                            for key, val in sorted(
+                                profile.case_assigned_team_aliases.items()
+                            )
+                        ),
+                    )
+            fields[profile.case_assigned_team_field] = {"value": value}
 
     if profile.case_tier_field:
         tier = parse_tier(context.get("tags"))
@@ -113,6 +193,23 @@ def build_case_payload(test, profile, *, automation_script_format=None, repo=Non
     fields["issuetype"] = (
         {"id": issue_type_id} if issue_type_id else {"name": profile.case_type.name}
     )
+    return fields
+
+
+def case_fetch_fields(profile):
+    """Field ids to GET when diffing a stored Test Case against a payload."""
+
+    fields = ["summary", "description", "components", "labels"]
+    for candidate in (
+        profile.case_test_steps_field,
+        profile.case_tier_field,
+        profile.case_assigned_team_field,
+        profile.case_external_url_field,
+        profile.case_automation_url_field,
+        profile.lookup_field if profile.lookup_field.startswith("customfield_") else "",
+    ):
+        if candidate and candidate not in fields:
+            fields.append(candidate)
     return fields
 
 
@@ -174,6 +271,12 @@ def upsert_cases(
     payloads are returned for inspection. The automation/source URL field is
     rebuilt on every call, so an update re-points it at the best link known
     at time of upload.
+
+    On the update path the stored issue is fetched and compared field-by-field
+    (see :mod:`beteljira.diff`); only the fields that differ are PUT. When no
+    field differs the case is reported as skipped ("no fields differ") and not
+    written at all. Fields whose stored value cannot be canonicalized are kept
+    (never overwritten) and reported via ``report.warnings``.
     """
     report = UpsertReport(dry_run=dry_run)
 
@@ -190,8 +293,20 @@ def upsert_cases(
                 continue
             key = resolve_case_key(client, test, profile)
             if key:
-                # Only push fields that differ; PUT only changed keys to be safe.
-                client.update_issue(key, fields)
+                stored = client.get_issue(key, fields=case_fetch_fields(profile)) or {}
+                diff = diff_fields(fields, stored.get("fields") or {})
+                for field_name, reason in diff.kept:
+                    logger.warning(
+                        "keeping stored value for %s on %s: %s",
+                        field_name,
+                        key,
+                        reason,
+                    )
+                    report.warnings.append((test, f"{key} {field_name}: {reason}"))
+                if not diff.changes:
+                    report.skipped.append((test, f"{key}: no fields differ"))
+                    continue
+                client.update_issue(key, diff.payload_subset(fields))
                 report.updated.append((test, key))
             else:
                 _persist_lookup_key(fields, test, profile)
@@ -235,8 +350,8 @@ def refresh_automation_url(
         return "unavailable", None, note
     issue = client.get_issue(case_key, fields=[field]) or {}
     current = (issue.get("fields") or {}).get(field)
-    current = current.strip() if isinstance(current, str) else str(current or "")
-    if current == url:
+    stored_text = current if isinstance(current, str) else str(current or "")
+    if canonical_value(field, stored_text) == canonical_value(field, url):
         return "unchanged", url, note
     client.update_issue(case_key, {field: url})
     return "updated", url, note
