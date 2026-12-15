@@ -164,6 +164,43 @@ update_fields = ["customfield_10933"]
   on update by default; list those fields explicitly here only when you
   deliberately want docstring content to win on existing cases.
 
+## Field names vs. field ids
+
+Every field slot in a profile (`assigned_team_field`, `tier_field`,
+`test_steps`, `parameter_field`, `fix_version_field`, `upsert.match`,
+`[case] update_fields`, `lookup.field`, ...) accepts either:
+
+- a **field id** — `customfield_11498` (passed through untouched), or
+- a **known system field** — `summary`, `description`, `components`, `labels`,
+  `fixVersions`, `assignee`, `issuetype`, `parent`, `reporter`, `project`,
+  `status` (case-insensitive), or
+- a human-readable **field name** as shown in the Jira UI — `"Tier"`,
+  `"Test Steps"`.
+
+Names are site-specific, so they are resolved at run time against the Jira
+instance via a single `GET /rest/api/3/field` call (a flat list of every
+field visible to you), memoized per run. Matching is an exact,
+case-insensitive comparison of the name. The built-in profiles use ids
+exclusively and never trigger a request; resolution only happens when a
+client is configured (`--execute`, or a live dry-run with credentials) and at
+least one slot actually needs resolving.
+
+- Exactly one match → the slot is transparently rewritten to the
+  `customfield_NNNNN` id.
+- Zero matches → the token is kept as-is and a WARN lists similarly named
+  candidates (best-effort substring match). JQL and payloads will likely fail
+  against Jira — fix the name or use the id.
+- More than one match → the first match (in `/field` order) is kept and a
+  WARN lists all of them.
+- If the `/field` call itself fails, the command aborts with a clear error
+  (fix Jira access, or spell the slot as an id).
+- Offline flows (no credentials, validation, dry-run without a client) skip
+  resolution silently; unresolved names are sent verbatim.
+
+Only field *names* are resolved — never field *values*. Option values for
+AssignedTeam / Tier, `[case].assigned_team_aliases`, labels, and transition
+ids/names are untouched.
+
 ## Lookup strategies
 
 | Strategy | profile | Behavior |

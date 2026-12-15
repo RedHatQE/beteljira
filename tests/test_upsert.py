@@ -77,6 +77,20 @@ class FakeJira:
     def transition_issue(self, key, transition_id):
         self.transition_calls.append((key, str(transition_id)))
 
+    def list_fields(self):
+        # RHELTEST-ish field list for name→id resolution tests.
+        return [
+            {"id": "customfield_10591", "name": "id"},
+            {"id": "customfield_10606", "name": "AssignedTeam"},
+            {"id": "customfield_10742", "name": "Component Fix Version(s)"},
+            {"id": "customfield_10766", "name": "External URL"},
+            {"id": "customfield_10772", "name": "Architecture"},
+            {"id": "customfield_10933", "name": "URL"},
+            {"id": "customfield_11498", "name": "Test Steps"},
+            {"id": "customfield_11499", "name": "Tier"},
+            {"id": "customfield_11500", "name": "Compose Version"},
+        ]
+
     def get_transitions(self, key):
         return [{"id": "31", "name": "Done"}, {"id": "11", "name": "New"}]
 

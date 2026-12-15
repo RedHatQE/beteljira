@@ -306,6 +306,15 @@ class JiraClient:
             "GET", f"issue/{key}", params={"fields": query} if query else None
         )
 
+    def list_fields(self):
+        """List every field visible to this client (GET /rest/api/3/field).
+
+        Returns a flat list of field dicts (``id``, ``name``, ...). Used for
+        runtime profile field name→id resolution; callers should memoize.
+        """
+        result = self._request("GET", "field")
+        return result if isinstance(result, list) else []
+
     def find_users(self, query, max_results=20):
         """User search (GET /rest/api/3/user/search). Returns a list of user dicts."""
         result = self._request(

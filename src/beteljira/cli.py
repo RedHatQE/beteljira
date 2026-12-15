@@ -51,6 +51,32 @@ from beteljira.validate import (
 )
 
 
+def _resolve_fields_or_die(profile, client, update_fields=None):
+    """Resolve Jira field names → ids on the profile (name→id at run time).
+
+    Only called when a client is configured; offline flows skip resolution
+    silently. Also resolves an explicit ``--update-fields`` override list so
+    names match the (resolved) payload keys. Returns the resolved
+    ``update_fields`` list (or the input unchanged when there is no client).
+    """
+    if client is None:
+        return update_fields
+    from beteljira import fieldmap
+
+    resolver = fieldmap.FieldResolver(client)
+    try:
+        warnings = fieldmap.resolve_profile_fields(profile, client, resolver=resolver)
+        if update_fields is not None:
+            resolved, extra = fieldmap.resolve_tokens(update_fields, resolver)
+            warnings += [w for w in extra if w not in warnings]
+            update_fields = resolved
+    except fieldmap.FieldResolutionError as exc:
+        raise click.ClickException(str(exc)) from exc
+    for warning in warnings:
+        click.echo(f"  WARN {warning}", err=True)
+    return update_fields
+
+
 def _load_profile_or_die(profile_source):
     try:
         return load_profile(profile_source)
@@ -685,11 +711,18 @@ def test_case(
     created_log = _load_created_log_or_warn(created_log_path)
     profile.project = project
     parsed_update_fields = _parse_update_fields(update_fields)
-    effective_update_fields = (
+    raw_update_fields = (
         profile.case_update_fields
         if parsed_update_fields is None
         else parsed_update_fields
     )
+    tests = _collect(source_path, ())
+    tests = _apply_junit_scope(tests, junit_scope, err=(output_format == "json"))
+    repo = _detect_repo(source_path)
+
+    client = _client_or_die(jira_url) if execute or resolve else _try_client(jira_url)
+    effective_update_fields = _resolve_fields_or_die(profile, client, raw_update_fields)
+    live_resolve = client is not None and not execute
     unknown = warn_unknown_update_fields(effective_update_fields, profile)
     if unknown:
         click.echo(
@@ -697,12 +730,6 @@ def test_case(
             "(never written; check [case] update_fields)",
             err=True,
         )
-    tests = _collect(source_path, ())
-    tests = _apply_junit_scope(tests, junit_scope, err=(output_format == "json"))
-    repo = _detect_repo(source_path)
-
-    client = _client_or_die(jira_url) if execute or resolve else _try_client(jira_url)
-    live_resolve = client is not None and not execute
 
     if execute:
         try:
@@ -1044,6 +1071,7 @@ def test_run(
     client = None
     if execute or resolve:
         client = _client_or_die(jira_url)
+    _resolve_fields_or_die(profile, client)
 
     # Assignee resolution (read-only). Only possible when we may talk to
     # Jira (--execute, or dry-run with --resolve). Never fails the run.
