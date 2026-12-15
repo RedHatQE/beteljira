@@ -397,6 +397,19 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     "diffs plus a one-line 'hidden diffs (out of scope)' summary.",
 )
 @click.option(
+    "--activate",
+    "activate",
+    is_flag=True,
+    default=False,
+    envvar="BETELJIRA_ACTIVATE",
+    help="Transition NEWLY CREATED Test Cases to Active via the workflow "
+    "(opt-in; env BETELJIRA_ACTIVATE). Default off: created cases stay in "
+    "their initial status (e.g. Draft). Applies to the create path only — "
+    "existing cases are never transitioned. If the workflow exposes no "
+    "unambiguous transition to Active, the case is kept in its current "
+    "status and a WARN is printed; this never fails the command.",
+)
+@click.option(
     "--execute",
     "execute",
     is_flag=True,
@@ -414,6 +427,7 @@ def test_case(
     resolve,
     update_fields,
     show_all_diffs,
+    activate,
     execute,
 ):
     """Create or update Test Cases from docstrings (upsert; idempotent).
@@ -431,6 +445,11 @@ def test_case(
     (rheltest: customfield_10933 only); --update-fields overrides it
     (empty string disables case updates). Labels are union-merged with the
     stored set; the external/reference URL field is write-once on update.
+
+    --activate (env BETELJIRA_ACTIVATE): on the create path only, transition
+    each newly created case to Active via its workflow. Default off —
+    created cases stay in their initial status (e.g. Draft). Failure never
+    fails the command; the case is kept in its current status with a WARN.
     """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
@@ -465,6 +484,7 @@ def test_case(
                 automation_script_format=automation_script_format,
                 repo=repo,
                 update_fields=effective_update_fields,
+                activate=activate,
             )
         finally:
             client.close()

@@ -25,6 +25,58 @@ logger = logging.getLogger(__name__)
 _alias_notes_logged = set()
 
 
+def _transition_target_name(transition):
+    to = transition.get("to") if isinstance(transition, dict) else None
+    if isinstance(to, dict):
+        return str(to.get("name") or "").strip()
+    return ""
+
+
+def activate_case(client, key):
+    """Transition a freshly created Test Case to Active, if the workflow allows.
+
+    Queries the issue's available transitions and picks the one whose target
+    status is ``Active`` — matched case-insensitively on the transition name
+    or the target status name. When several match, an exact ``Active`` match
+    is preferred; if no single transition can be picked unambiguously, the
+    case is left in its initial status. Returns ``(ok, note)``; never raises —
+    callers treat any failure as "keep Draft".
+    """
+
+    transitions = client.get_transitions(key)
+    candidates = []
+    for transition in transitions or []:
+        name = str(transition.get("name") or "").strip()
+        target = _transition_target_name(transition)
+        if name.lower() == "active" or target.lower() == "active":
+            candidates.append(transition)
+    if not candidates:
+        available = ", ".join(
+            sorted(str(t.get("name") or "") for t in transitions or [])
+        )
+        return False, (
+            f"no transition to Active available (available: {available or '(none)'})"
+        )
+
+    def _is_exact(transition):
+        name = str(transition.get("name") or "").strip()
+        target = _transition_target_name(transition)
+        return name == "Active" or target == "Active"
+
+    exact = [t for t in candidates if _is_exact(t)]
+    preferred = exact if exact else candidates
+    if len(preferred) != 1:
+        listing = ", ".join(
+            f"{t.get('id')}:{str(t.get('name') or '').strip()}" for t in preferred
+        )
+        return False, f"ambiguous Active transition ({listing})"
+    transition_id = preferred[0].get("id")
+    if transition_id is None:
+        return False, "matching transition has no id"
+    client.transition_issue(key, str(transition_id))
+    return True, None
+
+
 def steps_adf_document(pairs):
     """ADF document for the case Test Steps field (customfield_11498 on RHELTEST).
 
@@ -266,6 +318,7 @@ def upsert_cases(
     automation_script_format=None,
     repo=None,
     update_fields=None,
+    activate=False,
 ):
     """Create or update Test Cases for collected tests.
 
@@ -287,6 +340,16 @@ def upsert_cases(
     always union-merged with the stored set (never dropped) and the
     external/reference URL field is write-once (never overwritten on
     update).
+
+    ``activate=False`` (default) leaves created Test Cases in their initial
+    workflow status (e.g. Draft). When True, only the **create** path is
+    affected: after ``create_issue`` the new case is transitioned to the
+    ``Active`` status via the issue's available workflow transitions (target
+    ``Active``, matched case-insensitively on transition or target-status
+    name; an exact ``Active`` match wins). Any failure — unknown transition,
+    no match, ambiguous match, or API error — is logged as a WARN and the
+    case stays in its initial status; activation never fails the command.
+    The update path never transitions.
     """
     report = UpsertReport(dry_run=dry_run)
     effective_update_fields = (
@@ -340,6 +403,21 @@ def upsert_cases(
                 _persist_lookup_key(fields, test, profile)
                 fields["project"] = {"key": profile.project}
                 key = client.create_issue(fields)
+                if activate:
+                    try:
+                        ok, note = activate_case(client, key)
+                    except Exception as exc:  # noqa: BLE001 — keep Draft, never fail
+                        ok, note = False, str(exc)
+                    if not ok:
+                        logger.warning(
+                            "not activating %s (kept current status): %s", key, note
+                        )
+                        report.warnings.append(
+                            (
+                                test,
+                                f"{key}: not activated — kept current status ({note})",
+                            )
+                        )
                 report.created.append((test, key))
         except Exception as exc:  # noqa: BLE001 — collect, continue per test
             report.failed.append((test, str(exc)))
