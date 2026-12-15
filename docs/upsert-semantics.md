@@ -185,7 +185,8 @@ outcomes whose Test Case resolves to nothing are printed as
 `SKIP <test> — no matching Test Case found` (named, not just counted), and an
 outcome matching an existing Test Result prints `WOULD UPDATE <key>` instead of
 `WOULD CREATE`. The summary line appends `would-update=U` when at least one
-would-update exists. Zero writes are made in either mode without `--execute`.
+would-update exists; `--format json` exposes the same counts as a `counts`
+object (`created`/`updated`/`skipped`/`failed`). Zero writes are made in either mode without `--execute`.
 
 !!! warning "Reading RHELTEST dry-runs for rhc"
     rhc's imported RHELTEST Test Cases cover only a fraction of the tier1
