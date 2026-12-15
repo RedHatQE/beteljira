@@ -2,18 +2,17 @@
 
 How QE manually triggers the RHELTEST Test Result upload from the CCT compose
 Jenkins jobs, what to expect, and who to call when it breaks. For the CLI
-itself, see [Recipe: RHELTEST](rheltest.md) and the [CLI reference](../cli-reference.md) —
-this page is the runbook, not the manual.
-
-## Who this is for, and why
+itself, see [Recipe: RHELTEST](rheltest.md) and the
+[CLI reference](../cli-reference.md) — this page is the runbook, not the manual.
 
 Red Hat QE records pytest results for the `rhc` and `insights-client` compose
 jobs in the **RHELTEST** Jira project. Polarion is retired and betelgeuse is
-unmaintained; the upload path is now
+unmaintained; the upload path is
 [beteljira](https://github.com/RedHatQE/beteljira), wired into the compose
 jobs as a post-run step (`uploadJiraReport` in rhsm-jobs, see
-[reference](#links)). Compose jobs call it automatically on every run; this
-page covers triggering it by hand, reading the output, and triaging failures.
+[Links](#links)). It is **opt-in per build**: the upload only runs when the
+build sets `UPLOAD_JIRA_REPORT=true` (default `false`). This page covers
+triggering it by hand, reading the output, and triaging failures.
 
 ## Triggering it manually
 
@@ -70,12 +69,10 @@ DRY-RUN: no changes made to Jira
 matched=67 unmatched=0 would-create=77
 ```
 
-- **matched** — tests whose docstring `:id:` matches a Test Case in RHELTEST
-  (exact match on `customfield_10591`). Only matched tests produce results.
-- **unmatched** — no case found; nothing is written for them. Check for
-  placeholder `:id:` values or missing imports before assuming Jira is wrong.
-- **would-create / skipped / failed** — self-explanatory; `failed` counts
-  per-item errors, nothing is partially written silently.
+- **matched** — exact match of the docstring `:id:` against
+  `customfield_10591`; only matched tests produce results. **unmatched** —
+  nothing is written; check for placeholder `:id:` values before assuming
+  Jira is wrong.
 - The dry-run issued by the compose job passes `--resolve`, so it does make
   (read-only) RHELTEST queries. A plain local `beteljira test-run` dry-run
   without credentials makes no Jira calls at all — don't read its counts as a
@@ -90,6 +87,15 @@ The 2026-12-15 rhc tier1 import created 43 new Test Cases,
 Draft case is an unreviewed case: until these are reviewed and Activated,
 treat rhc RHELTEST reporting as covering the previously matched (Active)
 estate only, and review/activate 93645–93687 before relying on the numbers.
+
+### Undercount caveat (rhc, `PIN_TESTS_TO_RPM`)
+
+When the job runs with `PIN_TESTS_TO_RPM=true`, the guest tests the git tag
+matching the installed rhc RPM while the upload correlates the junit XML
+against branch HEAD. Tests renamed or removed between the tag and HEAD are
+silently skipped — an undercount, never a corruption (`:id:` UUIDs are
+stable). The step logs a prominent warning instead of guessing; treat
+suspiciously low counts under that setting with care.
 
 ## DEBUG fixtures for smoke tests
 
@@ -106,25 +112,14 @@ Reusable fixture for verifying the path end-to-end:
 
 ## Failure triage
 
-Read the `beteljira test-run` section of the console log first. Two buckets:
-
-**Product/test failures are QE's to debug.** The upload runs regardless; a
-red compose does not mean the upload failed. Known signatures:
-
-- **SELinux AVC** (`denied { name_connect }`, `insights_core_t`,
-  `test_register_auth_proxy`, `aws_token.json` setattr) — known product/policy
-  bucket for insights-client, not the upload path.
-- **Lightspeed registration failures** (`rhc connect` fails at the Lightspeed
-  step, e.g. org 20008446 / stage reachability) — Lightspeed owner, not
-  beteljira.
-- **Vault candlepin stage** (`VaultError`, missing keys at the stage candlepin
-  path) — infra/Vault, not beteljira.
-
-**Tooling failures go to the beteljira maintainers.** Client crashes, Vault
-errors from the upload step itself, HTTP 4xx/5xx from Jira, tracebacks in the
-`beteljira` output. File a CCT card or open an issue at
+Read the `beteljira test-run` section of the console log first; a red compose
+does not mean the upload failed — it runs regardless. Product/test failures
+(SELinux AVCs, Lightspeed registration, stage Vault) are QE's to debug.
+Tooling failures (client crashes, Vault errors from the upload step itself,
+HTTP 4xx/5xx from Jira, tracebacks in the `beteljira` output) go to the
+beteljira maintainers: file a CCT card or open an issue at
 <https://github.com/RedHatQE/beteljira/issues> and attach the build URL plus
-the `--report` HTML artifact (or the console-log excerpt of the upload step) —
+the `--report` HTML artifact or console-log excerpt —
 `--report report.html` writes a self-contained report you can drop into the
 ticket. See [CLI reference — self-contained run reports](../cli-reference.md#self-contained-run-reports-with-report).
 
@@ -142,13 +137,8 @@ ticket. See [CLI reference — self-contained run reports](../cli-reference.md#s
 - Docs site: <https://redhatqe.github.io/beteljira/>
 - Repository: <https://github.com/RedHatQE/beteljira> (issues live here)
 - [Recipe: RHELTEST](rheltest.md) — CLI usage, field mapping, troubleshooting
-- `vars/uploadJiraReport.groovy` in `RHSM-QE/rhsm-jobs` (rhsm-jobs) — the
-  compose-job step; parameters are declared in `src/jobs/cctBaseJob.groovy`.
-  Reference only; you should not need to read it to trigger a run.
-- Key RHELTEST issues: [RHELTEST-76740](https://redhat.atlassian.net/browse/RHELTEST-76740)
-  (DEBUG case), [RHELTEST-76741](https://redhat.atlassian.net/browse/RHELTEST-76741) /
-  [RHELTEST-76744](https://redhat.atlassian.net/browse/RHELTEST-76744) (proof runs),
-  [RHELTEST-93645](https://redhat.atlassian.net/browse/RHELTEST-93645)–[RHELTEST-93687](https://redhat.atlassian.net/browse/RHELTEST-93687)
-  (rhc import, Draft)
+- `vars/uploadJiraReport.groovy` in `RHSM-QE/rhsm-jobs` — the compose-job
+  step; parameters are declared in `src/jobs/cctBaseJob.groovy`. Reference
+  only; you should not need to read it to trigger a run.
 - Tracking: CCT-3276 (epic, "Post Test Results for csi-client-tool components
   to Jira RHELTEST")
