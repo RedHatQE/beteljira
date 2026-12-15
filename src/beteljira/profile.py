@@ -83,6 +83,10 @@ class Profile:
     # upload time. Set explicitly to force a template ({remote}, {ref},
     # {branch}, {path}, {lineno}, {id} placeholders).
     case_automation_url_template: str = ""
+    # Fields that may be written on update (bucket A — beteljira-owned).
+    # None = no restriction (guards still apply); [] = case updates write
+    # nothing at all. See docs/upsert-semantics.md ("Field buckets").
+    case_update_fields: list | None = None
 
     # Test result field mappings
     result_summary_template: str = "{classname}.{name}"
@@ -218,6 +222,24 @@ def _build_profile(name, data):
     profile.case_external_url_from = case.get("external_url_from", "reference")
     profile.case_automation_url_field = case.get("automation_url_field", "")
     profile.case_automation_url_template = case.get("automation_url_template", "")
+    update_fields = case.get("update_fields")
+    if update_fields is not None:
+        if not isinstance(update_fields, list):
+            raise ProfileError(
+                f"[case].update_fields must be a list of field names, "
+                f"got {type(update_fields).__name__}"
+            )
+        cleaned = []
+        for entry in update_fields:
+            if not isinstance(entry, str) or not entry.strip():
+                raise ProfileError(
+                    f"[case].update_fields entries must be non-empty strings, "
+                    f"got {entry!r}"
+                )
+            name = entry.strip()
+            if name not in cleaned:
+                cleaned.append(name)
+        profile.case_update_fields = cleaned
 
     profile.result_summary_template = result.get(
         "summary", profile.result_summary_template

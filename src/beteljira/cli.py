@@ -8,8 +8,14 @@ import platform
 import click
 
 from beteljira import __version__
+from beteljira.buckets import (
+    ScopedDiff,
+    bucket_for,
+    evaluate_update,
+    render_scoped,
+    warn_unknown_update_fields,
+)
 from beteljira.collector import collect_tests, flatten_tests
-from beteljira.diff import diff_fields
 from beteljira.junit import correlate, filter_tests_by_junit, parse_junit
 from beteljira.profile import ProfileError, load_profile
 from beteljira.sourceurl import compute_source_url, detect_repo
@@ -97,16 +103,42 @@ def _try_client(jira_url):
         return None
 
 
+def _parse_update_fields(raw):
+    """Parse --update-fields: comma-separated; '' → [] (no updates at all).
+
+    None (flag absent) means: use the profile's [case] update_fields.
+    """
+
+    if raw is None:
+        return None
+    fields = [part.strip() for part in raw.split(",")]
+    return [part for part in fields if part]
+
+
 def _live_resolve_report(
-    client, tests, profile, automation_script_format, repo, output_format
+    client,
+    tests,
+    profile,
+    automation_script_format,
+    repo,
+    output_format,
+    update_fields=None,
+    show_all_diffs=False,
 ):
     """Read-only resolve+diff pass: per case create/update/skip/fail.
 
-    Prints one line per case; for updates, the field-level diff is printed
-    below it (``field: old → new``, truncated). Makes no writes.
+    Prints one line per case; for updates, the in-scope field-level diff is
+    printed below it (``field: old → new``, truncated), followed by
+    write-once suppressions and a one-line ``hidden diffs (out of scope)``
+    summary. With ``show_all_diffs`` every bucket's diffs are printed, each
+    tagged ``[A]``/``[B]``/``[C]`` with its disposition. Makes no writes.
     """
 
     report = UpsertReport(dry_run=True)
+    effective_update_fields = (
+        profile.case_update_fields if update_fields is None else update_fields
+    )
+    warn_unknown_update_fields(effective_update_fields, profile)
     matched = unmatched = 0
     for test in tests:
         label = f"{test.module}::{test.name}"
@@ -131,21 +163,50 @@ def _live_resolve_report(
             continue
         matched += 1
         stored = client.get_issue(key, fields=case_fetch_fields(profile)) or {}
-        diff = diff_fields(fields, stored.get("fields") or {})
-        for field_name, reason in diff.kept:
+        plan = evaluate_update(
+            profile,
+            fields,
+            stored.get("fields") or {},
+            effective_update_fields,
+        )
+        for field_name, reason in plan.kept:
             report.warnings.append((test, f"{key} {field_name}: {reason}"))
             if output_format == "text":
                 click.echo(f"  WARN kept {field_name} on {key}: {reason}", err=True)
-        if not diff.changes:
-            report.skipped.append((test, f"{key}: no fields differ"))
+        if not plan.in_scope:
+            if plan.had_changes:
+                tail = (
+                    f"no in-scope fields differ "
+                    f"({plan.hidden_count} hidden diff(s) preserved)"
+                )
+            else:
+                tail = "no fields differ"
+            report.skipped.append((test, f"{key}: {tail}"))
             if output_format == "text":
-                click.echo(f"  SKIP {key} ({label}) — no fields differ")
+                for scoped in plan.guarded:
+                    click.echo(f"      {render_scoped(scoped)}")
+                click.echo(f"  SKIP {key} ({label}) — {tail}")
             continue
         report.updated.append((test, key))
         if output_format == "text":
             click.echo(f"  UPDATE {key} ({label})")
-            for change in diff.changes:
-                click.echo(f"      {change.render(limit=110)}")
+            if show_all_diffs:
+                scoped = [
+                    ScopedDiff(change, bucket_for(change.field, profile), "in scope")
+                    for change in plan.in_scope
+                ]
+                for item in [*scoped, *plan.preserved]:
+                    click.echo(f"      {render_scoped(item)}")
+            else:
+                for change in plan.in_scope:
+                    click.echo(f"      {change.render(limit=110)}")
+                for scoped in plan.guarded:
+                    click.echo(f"      {render_scoped(scoped)}")
+                if plan.hidden_count:
+                    click.echo(
+                        f"      hidden diffs (out of scope): "
+                        f"{plan.hidden_count} fields preserved"
+                    )
     if output_format == "text":
         click.echo(f"matched={matched} unmatched={unmatched}")
     return report
@@ -313,6 +374,29 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     "written (read-only; Jira credentials required). Zero writes are made.",
 )
 @click.option(
+    "--update-fields",
+    "update_fields",
+    default=None,
+    metavar="FIELDS",
+    help="Comma-separated list of case fields allowed to be written on update "
+    "(overrides the profile's [case] update_fields). Pass an empty string "
+    "(--update-fields '') to perform no case updates at all. Default: the "
+    "profile's [case] update_fields (rheltest: customfield_10933 only). "
+    "Labels are always union-merged with the stored set and the "
+    "external/reference URL field is write-once on update, regardless of "
+    "this list.",
+)
+@click.option(
+    "--show-all-diffs",
+    "show_all_diffs",
+    is_flag=True,
+    default=False,
+    help="Print every would-be field diff, tagged by bucket ([A] = "
+    "beteljira-owned, [B] = preserved lineage, [C] = content mirror) with "
+    "its disposition (in scope / preserved), instead of only the in-scope "
+    "diffs plus a one-line 'hidden diffs (out of scope)' summary.",
+)
+@click.option(
     "--execute",
     "execute",
     is_flag=True,
@@ -328,6 +412,8 @@ def test_case(
     automation_script_format,
     junit_scope,
     resolve,
+    update_fields,
+    show_all_diffs,
     execute,
 ):
     """Create or update Test Cases from docstrings (upsert; idempotent).
@@ -336,12 +422,32 @@ def test_case(
     test is resolved against Jira and the field-level diff that would be
     written is printed (read-only). Without credentials, an offline estimate
     is printed instead (every collected test counts as "to create") and is
-    clearly labelled as such. With --execute, only the fields that differ are
-    pushed per case (never a blanket full-payload PUT).
+    clearly labelled as such. With --execute, only the fields that differ
+    and are in scope are pushed per case (never a blanket full-payload
+    PUT).
+
+    Update scoping (buckets, see docs/upsert-semantics.md): the profile's
+    [case] update_fields lists the fields allowed to be written on update
+    (rheltest: customfield_10933 only); --update-fields overrides it
+    (empty string disables case updates). Labels are union-merged with the
+    stored set; the external/reference URL field is write-once on update.
     """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
     profile.project = project
+    parsed_update_fields = _parse_update_fields(update_fields)
+    effective_update_fields = (
+        profile.case_update_fields
+        if parsed_update_fields is None
+        else parsed_update_fields
+    )
+    unknown = warn_unknown_update_fields(effective_update_fields, profile)
+    if unknown:
+        click.echo(
+            f"  WARN update_fields lists unknown field name(s): {', '.join(unknown)} "
+            "(never written; check [case] update_fields)",
+            err=True,
+        )
     tests = _collect(source_path, ())
     tests = _apply_junit_scope(tests, junit_scope, err=(output_format == "json"))
     repo = _detect_repo(source_path)
@@ -358,6 +464,7 @@ def test_case(
                 dry_run=False,
                 automation_script_format=automation_script_format,
                 repo=repo,
+                update_fields=effective_update_fields,
             )
         finally:
             client.close()
@@ -374,6 +481,8 @@ def test_case(
                 automation_script_format,
                 repo,
                 output_format,
+                update_fields=effective_update_fields,
+                show_all_diffs=show_all_diffs,
             )
         finally:
             client.close()

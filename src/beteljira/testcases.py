@@ -5,7 +5,8 @@ import logging
 from dataclasses import dataclass, field
 
 from beteljira.adf import plain_text_document, table_document
-from beteljira.diff import canonical_value, diff_fields
+from beteljira.buckets import evaluate_update, warn_unknown_update_fields
+from beteljira.diff import canonical_value
 from beteljira.fields import (
     docstring_context,
     parse_tier,
@@ -264,6 +265,7 @@ def upsert_cases(
     dry_run=True,
     automation_script_format=None,
     repo=None,
+    update_fields=None,
 ):
     """Create or update Test Cases for collected tests.
 
@@ -273,12 +275,24 @@ def upsert_cases(
     at time of upload.
 
     On the update path the stored issue is fetched and compared field-by-field
-    (see :mod:`beteljira.diff`); only the fields that differ are PUT. When no
-    field differs the case is reported as skipped ("no fields differ") and not
-    written at all. Fields whose stored value cannot be canonicalized are kept
-    (never overwritten) and reported via ``report.warnings``.
+    (see :mod:`beteljira.diff` and :mod:`beteljira.buckets`); only changed
+    fields allowed by the effective ``update_fields`` are PUT. When nothing
+    is in scope the case is reported as skipped and not written at all.
+    Fields whose stored value cannot be canonicalized are kept (never
+    overwritten) and reported via ``report.warnings``.
+
+    ``update_fields=None`` means: use the profile's ``[case] update_fields``
+    (unset ⇒ no restriction, guards still apply). Pass an explicit list to
+    override the profile; ``[]`` disables case updates entirely. Labels are
+    always union-merged with the stored set (never dropped) and the
+    external/reference URL field is write-once (never overwritten on
+    update).
     """
     report = UpsertReport(dry_run=dry_run)
+    effective_update_fields = (
+        profile.case_update_fields if update_fields is None else update_fields
+    )
+    warn_unknown_update_fields(effective_update_fields, profile)
 
     for test in tests:
         fields = build_case_payload(
@@ -294,8 +308,13 @@ def upsert_cases(
             key = resolve_case_key(client, test, profile)
             if key:
                 stored = client.get_issue(key, fields=case_fetch_fields(profile)) or {}
-                diff = diff_fields(fields, stored.get("fields") or {})
-                for field_name, reason in diff.kept:
+                plan = evaluate_update(
+                    profile,
+                    fields,
+                    stored.get("fields") or {},
+                    effective_update_fields,
+                )
+                for field_name, reason in plan.kept:
                     logger.warning(
                         "keeping stored value for %s on %s: %s",
                         field_name,
@@ -303,10 +322,19 @@ def upsert_cases(
                         reason,
                     )
                     report.warnings.append((test, f"{key} {field_name}: {reason}"))
-                if not diff.changes:
-                    report.skipped.append((test, f"{key}: no fields differ"))
+                if not plan.in_scope:
+                    if plan.had_changes:
+                        report.skipped.append(
+                            (
+                                test,
+                                f"{key}: no in-scope fields differ "
+                                f"({len(plan.preserved)} hidden diff(s) preserved)",
+                            )
+                        )
+                    else:
+                        report.skipped.append((test, f"{key}: no fields differ"))
                     continue
-                client.update_issue(key, diff.payload_subset(fields))
+                client.update_issue(key, plan.write_fields)
                 report.updated.append((test, key))
             else:
                 _persist_lookup_key(fields, test, profile)

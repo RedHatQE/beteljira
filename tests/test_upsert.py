@@ -80,6 +80,9 @@ class FakeJira:
     def get_transitions(self, key):
         return [{"id": "31", "name": "Done"}, {"id": "11", "name": "New"}]
 
+    def close(self):
+        pass
+
     def add_label(self, key, label):
         labels = self.issues[key]["fields"].setdefault("labels", [])
         if label not in labels:
@@ -137,19 +140,31 @@ def test_update_pushes_only_differing_fields(tmp_path):
     profile.project = "RHELTEST"
     tests = collect_all(tmp_path)
     client = FakeJira()
-    created = upsert_cases(client, tests, profile, dry_run=False)
+    created = upsert_cases(
+        client,
+        tests,
+        profile,
+        dry_run=False,
+        automation_script_format="x/{path}#{lineno}",
+    )
     assert len(created.created) == len(tests)
     client.update_calls.clear()
 
-    # Drift exactly one field on exactly one stored case.
+    # Drift only the bucket A field (source URL) on one stored case.
     target_key = created.created[0][1]
-    client.issues[target_key]["fields"]["summary"] = "drifted summary"
+    client.issues[target_key]["fields"]["customfield_10933"] = "https://stale-url"
 
-    second = upsert_cases(client, tests, profile, dry_run=False)
+    second = upsert_cases(
+        client,
+        tests,
+        profile,
+        dry_run=False,
+        automation_script_format="x/{path}#{lineno}",
+    )
     assert len(second.updated) == 1
     assert second.updated[0][1] == target_key
     changed_fields = set(client.update_calls[0][1])
-    assert changed_fields == {"summary"}
+    assert changed_fields == {"customfield_10933"}
 
 
 def test_update_steps_field_adf_roundtrip_is_not_a_spurious_diff(tmp_path):

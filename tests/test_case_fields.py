@@ -253,14 +253,26 @@ def test_live_resolve_prints_field_level_diff(tmp_path, capsys):
     client = FakeJira()
     from beteljira.testcases import upsert_cases
 
-    upsert_cases(client, tests[:1], profile, dry_run=False)
+    upsert_cases(
+        client,
+        tests[:1],
+        profile,
+        dry_run=False,
+        automation_script_format="x/{path}#{lineno}",
+    )
     client.update_calls.clear()
     key = next(iter(client.issues))
+    client.issues[key]["fields"]["customfield_10933"] = "https://stale-url"
     client.issues[key]["fields"]["summary"] = "drifted summary"
 
-    report = _live_resolve_report(client, tests[:1], profile, None, None, "text")
+    report = _live_resolve_report(
+        client, tests[:1], profile, "x/{path}#{lineno}", None, "text"
+    )
     out = capsys.readouterr().out
     assert f"UPDATE {key}" in out
-    assert "summary: drifted summary → " in out
+    assert "customfield_10933: https://stale-url → " in out
+    # The summary drift is bucket C (out of scope): not shown, not written.
+    assert "summary: " not in out
+    assert "hidden diffs (out of scope): 1 fields preserved" in out
     assert client.update_calls == []
     assert report.updated and report.updated[0][1] == key
