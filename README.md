@@ -1,5 +1,7 @@
 # beteljira
 
+[![CI](https://img.shields.io/github/actions/workflow/status/RedHatQE/beteljira/ci.yml?branch=main)](https://github.com/RedHatQE/beteljira/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/github/actions/workflow/status/RedHatQE/beteljira/docs.yml?branch=main)](https://redhatqe.github.io/beteljira/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 **beteljira** is a command-line tool that reads pytest test cases annotated with
@@ -17,28 +19,51 @@ betelgeuse is unmaintained. **beteljira is its successor for Jira.**
   `:expectedresults:` annotations keep working unchanged.
 - **Reads jUnit XML** — no changes required to how your tests run.
 
-## Status
+`main` is the default branch; the current release is **0.1.0**.
 
-🚧 Early development. See the [documentation](docs/index.md). Do not push to
-`main` until the maintainers say so.
+## Install
 
-## Quick start
+beteljira is **not on PyPI yet** — install it from the `main` branch:
 
 ```console
-$ pip install git+https://github.com/RedHatQE/beteljira.git
-$ beteljira validate tests/          # lint docstrings
-$ beteljira test-case tests/  # dry-run: show what would be created/updated (default)
-$ pytest --junitxml=results.xml
-$ beteljira test-run results.xml tests/  # dry-run: show what results would be recorded
-$ beteljira test-case tests/ --execute   # actually writes to Jira
+$ pip install git+https://github.com/RedHatQE/beteljira@main
 ```
 
-Dry-run by default; nothing is written to Jira until `--execute` is passed.
+## Quickstart
+
+```console
+$ beteljira validate tests/                    # lint docstrings (no Jira access needed)
+$ beteljira test-case --resolve tests/         # read-only: resolve + diff against Jira
+$ beteljira test-run --resolve results.xml tests/   # read-only: resolve results against Jira
+```
+
+Everything is dry-run by default; nothing is written to Jira until you pass
+`--execute`. See the [documentation](https://redhatqe.github.io/beteljira/) for
+the full quickstart, docstring reference, profiles and migration guide.
 
 ## Documentation
 
-- [Docs site](docs/index.md) — quickstart, docstring reference, profile authoring, migration guide
+- [Docs site](https://redhatqe.github.io/beteljira/) — quickstart, docstring
+  reference, profile authoring, migration guide, upsert semantics
 - [Examples](examples/) — a demo pytest project and ready-made profiles
+
+## Development
+
+Pull requests target `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the
+development setup (`pip install -e '.[test,docs]'`, `pytest`,
+`mkdocs build --strict`).
+
+Design notes live in the docs: [docs/upsert-semantics.md](docs/upsert-semantics.md)
+covers the upsert/idempotency model, targeted field-level writes and dry-run
+behavior. Releases are tracked in [CHANGELOG.md](CHANGELOG.md).
+
+## Repository shape
+
+- `src/beteljira/` — the package (CLI, collector, docstring parser, Jira client, profiles)
+- `tests/` — unit tests (pytest)
+- `docs/` — documentation sources (MkDocs Material; published to GitHub Pages)
+- `examples/` — demo pytest project and ready-made profiles
+- `scripts/` — development utilities (e.g. betelgeuse parity checks)
 
 ## License
 
