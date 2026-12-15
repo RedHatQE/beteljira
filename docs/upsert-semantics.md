@@ -170,7 +170,8 @@ fixVersion per Test Case*.
 
 ### Dry-run output: matched/unmatched and would-create
 
-A plain `test-run` dry-run **makes no Jira calls**. Every non-skipped jUnit
+A plain `test-run` dry-run **makes no Jira calls** and prints a clearly
+labelled `OFFLINE ESTIMATE` banner saying so. Every non-skipped jUnit
 outcome is counted and printed as a would-create; the final summary line
 `matched=N unmatched=M would-create=K` uses `matched`/`unmatched` for the
 jUnit↔source correlation only (outcomes whose classname maps to a collected

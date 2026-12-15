@@ -85,6 +85,9 @@ $ beteljira test-run junit.xml integration-tests/ --profile rheltest \
   `SKIP … — no matching Test Case found` (and excluded from the
   would-create count), and an outcome matching an existing Test Result
   prints `WOULD UPDATE <key>` instead of `WOULD CREATE`. Zero writes.
+  Without `--resolve`, a plain dry-run prints an `OFFLINE ESTIMATE`
+  banner — nothing is checked against Jira (even with credentials
+  configured), and counts are not lookups.
 - Architecture defaults to the host arch.
 - `--test-cycle` records the CTC label; `--label` adds more (e.g. `FIPS_MODE`).
 - `--component-version` records the NVR under test.
