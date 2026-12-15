@@ -2,7 +2,32 @@
 
 See [Authentication — result attribution](authentication.md#result-attribution)
 for the `--assignee` flag on `test-run` (SSO id / email / accountId → Jira
-accountId, created Test Results only).
+accountId, created Test Results only) and `--reattribute` (opt-in, update
+path — re-assign an existing Test Result to the resolved assignee when it
+differs from the stored one; default off).
+
+## Re-attributing existing Test Results with `--reattribute`
+
+`test-run` accepts `--reattribute` (env: `BETELJIRA_REATTRIBUTE`; **opt-in,
+default off**). Whenever the update path writes an existing Test Result and
+the resolved `--assignee` differs from the result's stored assignee, the
+update PUT also sets the new assignee (one write — it rides on the normal
+targeted update). Without the flag, updates never touch the assignee
+(create-only attribution, the long-standing behavior). The create path is
+unchanged either way, and Test Cases are never assigned.
+
+Resolution uses the same rules as `--assignee` (exact `<id>@redhat.com`
+match, exact emailAddress, or `<digits>:<uuid>` passthrough) and stays
+read-only and failure-proof: an unresolvable or ambiguous assignee means no
+re-attribution plus a one-line warning — the run never fails. Bot/shared/
+inactive accounts are never assigned. A stored assignee that is missing or
+unparseable is treated as "different" and re-attributed (logged at info
+level).
+
+Dry-run prints `ASSIGNEE-reattribute would set <name> from <old> to <new>`
+(or `ASSIGNEE-reattribute skips: unchanged`) and writes nothing; reading the
+stored assignee needs `--resolve`. With `--execute`, a successful
+re-attribution prints `ASSIGNEE-reattribute set <name> from <old> to <new>`.
 
 ## Scope selection with `--junit`
 

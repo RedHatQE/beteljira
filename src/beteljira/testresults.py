@@ -264,8 +264,58 @@ def _subtask_matches(subtask, fields, requested_labels, profile):
     return True
 
 
+def _stored_account_id(stored):
+    """Extract the accountId from a stored ``assignee`` field value.
+
+    Returns ``None`` when the stored value is missing or unparseable — the
+    caller treats that as "different" and re-attributes (see ``--reattribute``).
+    """
+    if not isinstance(stored, dict):
+        return None
+    account_id = stored.get("accountId")
+    if not isinstance(account_id, str):
+        return None
+    account_id = account_id.strip()
+    return account_id or None
+
+
+def _assignee_label(stored):
+    """Human-readable label for a stored assignee (never raises)."""
+    if stored is None:
+        return "unassigned"
+    if not isinstance(stored, dict):
+        return "unparseable"
+    name = stored.get("displayName") or stored.get("accountId")
+    return str(name) if name else "unparseable"
+
+
+def _reattribute_decision(subtask, resolution):
+    """Compare stored vs resolved assignee for an existing result.
+
+    Returns ``(action, old_label, new_label)`` where action is ``"set"``
+    (stored missing/unparseable or different — caller should PUT the resolved
+    assignee) or ``"unchanged"``. Never raises.
+    """
+    subtask_fields = (subtask or {}).get("fields", {}) or {}
+    stored = subtask_fields.get("assignee")
+    stored_id = _stored_account_id(stored)
+    old_label = _assignee_label(stored)
+    new_label = resolution.display_name or resolution.account_id or "?"
+    if stored_id is None:
+        # Missing/unparseable stored assignee is treated as "different":
+        # re-attribution is allowed (logged at info level by the caller).
+        return "set", old_label, new_label
+    if stored_id == resolution.account_id:
+        return "unchanged", old_label, new_label
+    return "set", old_label, new_label
+
+
 def find_existing_result(client, case_key, fields, requested_labels, profile):
-    """Find an existing upsertable Test Result subtask on the parent case."""
+    """Find an existing upsertable Test Result subtask on the parent case.
+
+    Returns the fetched subtask issue dict (its ``key`` is the result key),
+    or ``None`` when no existing result matches.
+    """
     parent = client.get_issue(case_key, fields=["subtasks"])
     subtasks = parent.get("fields", {}).get("subtasks", []) if parent else []
 
@@ -279,6 +329,7 @@ def find_existing_result(client, case_key, fields, requested_labels, profile):
             profile.result_fix_version_field,
             "labels",
             "fixVersions",
+            "assignee",
         }
         if field
     ]
@@ -298,12 +349,20 @@ def find_existing_result(client, case_key, fields, requested_labels, profile):
             continue
         subtask = client.get_issue(subtask_stub["key"], fields=fetch_fields)
         if _subtask_matches(subtask, fields, requested_labels, profile):
-            return subtask.get("key")
+            return subtask
     return None
 
 
 def upsert_results(
-    client, items, profile, run, *, dry_run=True, assignee=None, limit=None
+    client,
+    items,
+    profile,
+    run,
+    *,
+    dry_run=True,
+    assignee=None,
+    limit=None,
+    reattribute=False,
 ):
     """Create or update Test Result subtasks; returns an UpsertReport.
 
@@ -321,8 +380,21 @@ def upsert_results(
 
     ``assignee``: optional resolved AssigneeResolution (see beteljira.assignee).
     Applied to *newly created* Test Results only. On the update path (the
-    result already exists) the assignee is left untouched — attribution stays
-    with whoever the result was created for.
+    result already exists) the assignee is left untouched unless
+    ``reattribute`` is set.
+
+    ``reattribute``: opt-in (``--reattribute`` / ``BETELJIRA_REATTRIBUTE``),
+    update path only. If the resolved ``assignee`` differs from the assignee
+    stored on the existing result, the update PUT carries the new assignee.
+    The create path is unchanged. Default off: updates never touch assignee.
+    A stored assignee that is missing or unparseable is treated as
+    "different" and re-attributed (logged at info level). Resolution misses
+    or ambiguity mean no re-attribution and are surfaced on the report as
+    warnings — the run never fails because of this. Bot/shared/inactive
+    accounts can never be re-attributed onto a result (resolution refuses
+    them). Decisions are recorded on ``report.reattributed`` as
+    ``(test, action, old, new)`` with action ``"would-set"`` (dry-run),
+    ``"set"`` or ``"unchanged"``.
 
     ``limit`` caps the number of writes attempted in a real apply (creates
     and updates both count), in collection order. Outcomes that produce no
@@ -367,7 +439,9 @@ def upsert_results(
                     # Live read-only resolve happened (``--resolve``):
                     # mirror execute-mode accounting so the dry-run does not
                     # count outcomes that would be skipped at apply time.
-                    # Read-only: get_issue + search only, zero writes.
+                    # Read-only: get_issue + search only, zero writes. One
+                    # lookup feeds both the would-update accounting and the
+                    # re-attribution check.
                     if not item.case_key:
                         report.skipped.append((test, "no matching Test Case found"))
                         continue
@@ -379,15 +453,41 @@ def upsert_results(
                         profile,
                     )
                     if existing:
-                        # find_existing_result returns the result key, or —
-                        # after #9 — the full issue dict. Normalize so the
-                        # report and WOULD UPDATE line always carry the key.
+                        # find_existing_result returns the full issue dict.
                         existing_key = (
                             existing.get("key")
                             if isinstance(existing, dict)
                             else existing
                         )
                         report.updated.append((test, existing_key))
+                        if (
+                            reattribute
+                            and assignee is not None
+                            and assignee.resolved
+                            and isinstance(existing, dict)
+                        ):
+                            action, old, new = _reattribute_decision(
+                                existing, assignee
+                            )
+                            if action == "set" and (
+                                _stored_account_id(
+                                    (existing.get("fields") or {}).get("assignee")
+                                )
+                                is None
+                            ):
+                                logger.info(
+                                    "existing %s has a missing/unparseable "
+                                    "stored assignee; treating as different",
+                                    existing_key,
+                                )
+                            report.reattributed.append(
+                                (
+                                    test,
+                                    "would-set" if action == "set" else action,
+                                    old,
+                                    new,
+                                )
+                            )
                     else:
                         report.created.append((test, None))
                     continue
@@ -413,12 +513,27 @@ def upsert_results(
                 continue
             applied += 1
             if existing:
-                # Update path: leave assignee untouched (attribution stays
-                # with the result's creator; a later manual re-run does not
-                # re-attribute an existing result).
-                client.update_issue(existing, fields)
-                report.updated.append((test, existing))
-                client.transition_issue(existing, transition)
+                existing_key = existing.get("key")
+                if reattribute and assignee is not None and assignee.resolved:
+                    action, old, new = _reattribute_decision(existing, assignee)
+                    if action == "set":
+                        stored = (existing.get("fields") or {}).get("assignee")
+                        if _stored_account_id(stored) is None:
+                            logger.info(
+                                "existing %s has a missing/unparseable "
+                                "stored assignee; treating as different",
+                                existing_key,
+                            )
+                        # Ride on the same update PUT — one write, atomic.
+                        fields["assignee"] = {"accountId": assignee.account_id}
+                        report.reattributed.append((test, "set", old, new))
+                    else:
+                        report.reattributed.append((test, "unchanged", old, new))
+                # Unresolved assignee ⇒ no re-attribution; the CLI prints
+                # a one-line warning. Never fails the run.
+                client.update_issue(existing_key, fields)
+                report.updated.append((test, existing_key))
+                client.transition_issue(existing_key, transition)
             else:
                 create_fields = dict(fields)
                 if assignee is not None and assignee.resolved:

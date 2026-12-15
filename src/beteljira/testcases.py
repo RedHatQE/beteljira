@@ -133,6 +133,10 @@ class UpsertReport:
     failed: list = field(default_factory=list)  # (test, error message)
     # (test, message) for conservative decisions (e.g. stored value kept unread).
     warnings: list = field(default_factory=list)
+    # Assignee re-attribution decisions (test-run --reattribute, update path
+    # only): (test, action, old, new) with action one of
+    # "would-set" (dry-run), "set" (executed PUT), "unchanged" (no write).
+    reattributed: list = field(default_factory=list)
     dry_run: bool = True
     # Set by the upsert functions when a write limit is active (see --limit).
     # ``limit_applied`` counts write attempts (creates+updates); ``limit_eligible``

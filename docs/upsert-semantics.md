@@ -165,6 +165,28 @@ stays with whoever the result was created for, so a later manual re-run does
 not re-attribute an existing result. See
 [Authentication — result attribution](authentication.md#result-attribution).
 
+**Re-attribution on update (opt-in):** `test-run --reattribute` (env
+`BETELJIRA_REATTRIBUTE`, default off) changes the update-path rule only. On
+the update path, if the *resolved* `--assignee` differs from the assignee
+stored on the existing result, the update PUT carries the new assignee
+(one write, rides on the normal targeted update). The create path and
+Test Cases are unchanged. Details:
+
+- Same resolution rules as `--assignee` (exact `<id>@redhat.com`, exact
+  emailAddress, or `<digits>:<uuid>` passthrough); resolution stays
+  read-only and never fails the run.
+- A stored assignee that is **missing or unparseable** is treated as
+  "different" and re-attributed (logged at info level).
+- An unresolvable or ambiguous assignee means **no re-attribution** plus a
+  one-line warning; the result keeps its stored assignee. Bot/shared/
+  inactive accounts are never assigned (resolution refuses them).
+- Dry-run prints `ASSIGNEE-reattribute would set <name> from <old> to
+  <new>` (or `ASSIGNEE-reattribute skips: unchanged`) and writes nothing; it
+  needs `--resolve` to read the stored assignee. Without a client (plain
+  dry-run) a NOTE is printed and nothing is checked.
+- With `--execute`, a successful re-attribution prints `ASSIGNEE-reattribute
+  set <name> from <old> to <new>`.
+
 This implements the RHELTEST User Guide rule of *one Test Result per
 fixVersion per Test Case*.
 
