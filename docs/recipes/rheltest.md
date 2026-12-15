@@ -78,7 +78,13 @@ $ beteljira test-run junit.xml integration-tests/ --profile rheltest \
   jUnit contains (same as the file passed as `JUNIT_PATH`) — upload only the
   tests a run would select.
 - The final summary line prints `matched=N unmatched=M` (plus `would-create=K`
-  or `created=K`).
+  or `created=K`; `would-update=U` is appended in dry-run when the live
+  `--resolve` path finds existing results).
+- With `--resolve`, a dry-run makes live **read-only** Jira calls: outcomes
+  whose Test Case does not resolve are printed as
+  `SKIP … — no matching Test Case found` (and excluded from the
+  would-create count), and an outcome matching an existing Test Result
+  prints `WOULD UPDATE <key>` instead of `WOULD CREATE`. Zero writes.
 - Architecture defaults to the host arch.
 - `--test-cycle` records the CTC label; `--label` adds more (e.g. `FIPS_MODE`).
 - `--component-version` records the NVR under test.
