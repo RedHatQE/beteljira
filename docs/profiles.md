@@ -47,6 +47,11 @@ automation_url_field = "customfield_10933"   # source URL (auto-detected blob+li
 # blob+line link to the test's def line, pinned to the current commit SHA,
 # from the tests' git remote at upload time. Set it (or pass
 # --automation-script-format) to force a template.
+# Fields allowed to be written on update (bucket A). Everything else is
+# preserved on update — labels are union-merged with stored values,
+# customfield_10766 is write-once. Empty list = case updates disabled.
+# Unset = no restriction (guards above still apply).
+update_fields = ["customfield_10933"]
 
 [result]
 summary = "{classname}.{name}"               # {classname} = Class or module leaf, {name} = test name
@@ -127,6 +132,33 @@ refreshed on **every** upload with a best-attempt link to the test's source:
   field) on every run.
 - If no git repo can be detected in auto mode, the field is left unset —
   a broken relative link is never written.
+
+## Update scoping: `[case] update_fields`
+
+By default (RHELTEST-oriented), beteljira treats the docstring as the source
+of truth for case *content* but refuses to trample Polarion-migration
+lineage on update. `[case] update_fields` lists the only field names that
+may be written when an existing Test Case is updated:
+
+```toml
+[case]
+update_fields = ["customfield_10933"]
+```
+
+- The outgoing PUT carries `changed ∩ update_fields`, minus the write-once
+  external/reference URL field (never written on update; see
+  [upsert semantics — field buckets](upsert-semantics.md#field-buckets-update-scoping)).
+- Built labels are always union-merged with the stored set before diffing —
+  writes never drop stored labels.
+- `update_fields = []` disables case updates entirely (creates still happen).
+- Unknown names are ignored with a WARN at startup — check for typos; the
+  WARN lists the known field names.
+- The key may be omitted (vanilla profiles): no restriction, guards still
+  apply. `--update-fields a,b` overrides the profile; `--update-fields ""`
+  empties it.
+- Bucket C (summary/description/steps/components/AssignedTeam/Tier) is off
+  on update by default; list those fields explicitly here only when you
+  deliberately want docstring content to win on existing cases.
 
 ## Lookup strategies
 

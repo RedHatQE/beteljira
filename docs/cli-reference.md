@@ -14,6 +14,24 @@ at the jUnit produced by the run you want to mirror (e.g. CI's tier1 junit) to
 upload exactly the tests that would be selected for a run. beteljira prints
 how many tests were kept and filtered out.
 
+## Update scoping with `--update-fields` and `--show-all-diffs`
+
+`test-case` accepts `--update-fields a,b,c` (comma-separated) — overrides the
+profile's `[case] update_fields`, the list of fields eligible for update
+writes. `--update-fields ""` disables case updates entirely (creates are
+unaffected). Default: the profile's value (rheltest: `customfield_10933`
+only). Labels are always union-merged with the stored set on update, and the
+external/reference URL field (`customfield_10766` on RHELTEST) is write-once —
+neither is ever written on update, even if listed explicitly.
+
+By default the live resolve/diff printout shows only in-scope diffs per case,
+write-once suppressions (`preserved (write-once)`), and a one-line
+`hidden diffs (out of scope): k fields preserved`. Pass `--show-all-diffs` to
+print every would-be diff across buckets A/B/C, tagged with its disposition
+(`[A] in scope`, `[C] preserved (out of scope)`, `[B] preserved (write-once)`,
+`[B] preserved (union: never drop stored)`). See
+[upsert semantics](upsert-semantics.md#field-buckets-update-scoping).
+
 ::: mkdocs-click
     :module: beteljira.cli
     :command: main

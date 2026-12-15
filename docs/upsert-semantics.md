@@ -22,9 +22,10 @@ if `:id:` is wrong or missing, a new Test Case is created.
 
 Updates never push a blanket full-payload PUT. On the update path the stored
 issue is fetched, and every field in the built payload is compared against
-the stored value; **only the fields that differ are PUT**. If nothing
-differs, the case is reported as skipped (`no fields differ`) and nothing is
-written at all.
+the stored value; **only the fields that differ are PUT** — and only those
+whose name appears in the effective `update_fields` scope (see
+[Field buckets](#field-buckets-update-scoping)). If nothing is writable, the
+case is reported as skipped and nothing is written at all.
 
 Comparison rules (canonical form):
 
@@ -53,9 +54,65 @@ collected test counted as to-create) clearly labelled as such — no Jira
 contact is made. `--resolve` forces the live read-only path (credentials
 required, zero writes).
 
+By default the printout shows only the in-scope diffs plus one line,
+`hidden diffs (out of scope): k fields preserved`, so the output stays
+focused and honest. `--show-all-diffs` prints every would-be diff across all
+buckets, each tagged `[A]`/`[B]`/`[C]` with its disposition (`in scope` /
+`preserved (…)`).
+
 `test-run --execute` refreshes the case's automation/source URL field with
 the same only-if-changed discipline, routed through the same comparison
 helper.
+
+## Field buckets (update scoping)
+
+The docstring is the source of truth for case **content** — but RHELTEST
+also carries Polarion-migration lineage that beteljira must not trample.
+Fields are divided into three buckets:
+
+| Bucket | Ownership | Update behavior |
+|---|---|---|
+| **A** | beteljira-owned (source/automation URL, e.g. `customfield_10933`) | Always refreshed on update (subject to `update_fields` scope) |
+| **B** | RHELTEST / migration lineage (`labels`, external/reference URL e.g. `customfield_10766`) | **Preserved.** Labels: union of stored+built, never dropped. External URL: **write-once** — never overwritten on update |
+| **C** | Content mirror (summary, description, steps, components, AssignedTeam, Tier, …) | **Off** on update by default; opt in via `update_fields` |
+
+Rules that hold on the update path regardless of `update_fields`:
+
+- **Labels are union-merged**: the built labels are unioned with the stored
+  set before diffing, so a write can never drop a stored label (e.g. the
+  Polarion-imported `Positive`). Stored labels keep their order; built
+  labels add anything new. If the docstring would have dropped stored
+  labels, the raw would-be diff is reported as `preserved (union: never
+  drop stored)`.
+- **The external/reference URL is write-once**: if the stored field is
+  non-empty it is *never* written on update — even if the field is listed
+  in `update_fields`, and even if the docstring carries `:reference:`. The
+  diff printout notes `preserved (write-once)`. On create the docstring
+  value is written as usual. On update the field is never filled from the
+  docstring at all (fill happens on create only).
+- **`update_fields`** (profile `[case] update_fields`, override with
+  `--update-fields`) lists the only fields eligible for update writes. The
+  outgoing PUT carries `changed ∩ update_fields`, minus the write-once
+  field. An **empty list means no case updates at all**. Unset (profiles
+  without the key, e.g. `basic`) means no restriction — the guards above
+  still apply. Unknown field names in `update_fields` are ignored with a
+  WARN (check for typos).
+- Updates report `SKIP … — no in-scope fields differ (k hidden diff(s)
+  preserved)` when only preserved differences remain, and make no write.
+
+The built-in `rheltest` profile ships `update_fields = ["customfield_10933"]`
+— the first real import of a migrated project therefore refreshes only the
+automation URL on matched cases; summary/steps/labels/Tier stay exactly as
+stored. When you *do* want to re-baseline docstring content onto
+docstring-true values (e.g. after agreeing content has drifted), that is a
+deliberate, separate operation: a `--rebaseline` flag is planned for a
+future round and is **not** implemented yet. Until then, changing bucket C
+on existing cases means listing them explicitly in `update_fields` — with
+the write-once and union guarantees still applied.
+
+For orientation, bucket assignment: **A** = the configured automation URL
+field; **B** = `labels` and the configured external URL field; **C** =
+everything else.
 
 ## Test Results
 
