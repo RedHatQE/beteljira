@@ -186,6 +186,10 @@ Test Cases are unchanged. Details:
   dry-run) a NOTE is printed and nothing is checked.
 - With `--execute`, a successful re-attribution prints `ASSIGNEE-reattribute
   set <name> from <old> to <new>`.
+- **CTC caution:** a manual re-run with `--reattribute` moves attribution of
+  every existing result it updates onto the re-runner (i.e. whatever
+  `--assignee` resolves to). Attribution otherwise stays with the original
+  creator; leave the flag unset unless moving it is intended.
 
 This implements the RHELTEST User Guide rule of *one Test Result per
 fixVersion per Test Case*.

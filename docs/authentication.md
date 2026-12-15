@@ -77,7 +77,12 @@ $ beteljira test-run junit.xml tests/ --profile rheltest \
   resolution rules, same bot/inactive refusal, same never-fail semantics; an
   unresolvable assignee means no re-attribution plus a one-line warning. A
   missing or unparseable stored assignee is treated as "different" and
-  re-attributed. Dry-run prints `ASSIGNEE-reattribute would set <name> from
+  re-attributed.
+  **CTC caution:** a manual re-run with `--reattribute` moves attribution of
+  every existing result it updates onto the re-runner (i.e. whatever
+  `--assignee` resolves to). Leave the flag unset for CTC re-runs unless you
+  intend attribution to move — it is opt-in precisely because attribution
+  would otherwise stay with the original creator. Dry-run prints `ASSIGNEE-reattribute would set <name> from
   <old> to <new>` (or `ASSIGNEE-reattribute skips: unchanged`) and writes
   nothing (needs `--resolve`).
 - Dry-run: `--resolve` prints the resolved displayName/accountId (or the
