@@ -186,6 +186,64 @@ Architecture is part of the upsert match for RHELTEST, so x86_64 and ppc64le
 results coexist. Vanilla `basic` profile doesn't match on architecture —
 it matches on fixVersion only.
 
+## Applying only the first N writes (`--limit`)
+
+`test-case` and `test-run` accept `--limit N` (env: `BETELJIRA_LIMIT`) for
+**guarded applies**. With `--execute`, at most N writes are applied — a
+**create or an update both count** — in **collection order**. Eligible
+writes beyond the limit are reported as skipped with reason `skipped
+(limit)` and a final line `limited: applied N of M eligible` is printed
+(JSON output keeps its shape; the line goes to stderr there).
+
+Semantics:
+
+- **Write phase only.** Resolve/diff still covers every collected test;
+  nothing about `--limit` reduces what is inspected or planned. Dry-run is
+  a complete no-op for the limit: the flag is accepted and, if set, the
+  planned limit is echoed (`limit: N planned`), but the report and its
+  shape are unchanged.
+- **What counts.** One slot per write actually attempted — the Test Case
+  create/update in `test-case`, the Test Result create/update in
+  `test-run`. Outcomes that produce no write (skipped tests, unchanged
+  cases, outcomes with no matching Test Case) are **not eligible** and
+  consume nothing. `creates + updates ≤ N` holds exactly; there is no
+  separate allowance for one kind.
+- **Order.** Collection order is the order: source files are traversed in
+  sorted path order (deterministic across platforms), tests appear in
+  docstring order within each file, parametrized cases in doc order, and
+  multiple `SOURCE_PATH` arguments are processed in argument order. The
+  first N eligible writes in that order are applied; the rest are skipped.
+  This is deterministic — the same tree, arguments and Jira state produce
+  the same selection.
+- **Failures consume slots.** A write that raises still consumes a slot
+  (a guard caps attempts, not just successes). The failed item is reported
+  as failed, and subsequent eligible items — up to the remaining budget —
+  are applied normally; beyond the budget they are `skipped (limit)`, not
+  failed.
+- **`0` disables** (like leaving the flag unset); negative values are
+  rejected at argument parsing. `--limit` does not imply `--execute`;
+  without `--execute` nothing is written, ever.
+- **Scope of the guard.** In `test-run --execute`, the best-effort refresh
+  of the Test Case's automation/source URL field (only-if-changed,
+  bucket A) is a separate write that is **not** governed by `--limit`, and
+  neither is its dry-run note. Likewise, the `--activate` workflow
+  transition on created Test Cases (opt-in, `test-case` only) rides on an
+  item that already consumed a slot — it is never attempted for items
+  capped by the limit, but the transition itself is not counted against
+  the budget. If you need a hard bound on total API writes, account for
+  these separately.
+- **Re-running is safe.** beteljira is idempotent, so `--limit` is a
+  canary, not a checkpoint: inspect the first N results in Jira, then
+  re-run without `--limit` — the capped items are upserted on the next run
+  (creates won't duplicate; updates diff against the now-current state).
+
+Why it exists: **first-apply safety**. The first live apply against a
+migrated project (the RHELTEST backfill) should be a handful of writes you
+can eyeball in Jira before committing to the rest — the same reason
+`ansible-playbook --limit` canaries a subset of hosts and `terraform apply
+-target` constrains a first apply. Bucket scoping (above) already keeps an
+update diff minimal; `--limit` bounds the blast radius of the whole run.
+
 ## What beteljira will not do
 
 - No deletion of issues. Bad records get the `rheltest-archive` label (or your

@@ -12,7 +12,7 @@ from beteljira.fields import (
     split_list,
     truncate_summary,
 )
-from beteljira.testcases import UpsertReport
+from beteljira.testcases import UpsertReport, effective_limit
 
 logger = logging.getLogger(__name__)
 
@@ -302,7 +302,9 @@ def find_existing_result(client, case_key, fields, requested_labels, profile):
     return None
 
 
-def upsert_results(client, items, profile, run, *, dry_run=True, assignee=None):
+def upsert_results(
+    client, items, profile, run, *, dry_run=True, assignee=None, limit=None
+):
     """Create or update Test Result subtasks; returns an UpsertReport.
 
     ``items``: list of ResultItem with ``case_key`` resolved (or left None in
@@ -312,8 +314,19 @@ def upsert_results(client, items, profile, run, *, dry_run=True, assignee=None):
     Applied to *newly created* Test Results only. On the update path (the
     result already exists) the assignee is left untouched — attribution stays
     with whoever the result was created for.
+
+    ``limit`` caps the number of writes attempted in a real apply (creates
+    and updates both count), in collection order. Outcomes that produce no
+    write (skipped tests, no matching Test Case) are not eligible and do not
+    consume the budget. Eligible writes beyond the limit are reported as
+    skipped with reason ``"skipped (limit)"``. A failing write still consumes
+    a slot. ``None``/``0`` disables the limit. Ignored in dry-run mode.
     """
     report = UpsertReport(dry_run=dry_run)
+    limit = effective_limit(limit)
+    report.limit = limit
+    applied = 0
+    eligible = 0
 
     for item in items:
         test, outcome = item.test, item.outcome
@@ -357,6 +370,11 @@ def upsert_results(client, items, profile, run, *, dry_run=True, assignee=None):
             existing = find_existing_result(
                 client, item.case_key, fields, fields.get("labels") or [], profile
             )
+            eligible += 1
+            if limit is not None and applied >= limit:
+                report.skipped.append((test, "skipped (limit)"))
+                continue
+            applied += 1
             if existing:
                 # Update path: leave assignee untouched (attribution stays
                 # with the result's creator; a later manual re-run does not
@@ -405,4 +423,6 @@ def upsert_results(client, items, profile, run, *, dry_run=True, assignee=None):
         except Exception as exc:  # noqa: BLE001 — collect and continue
             report.failed.append((test, str(exc)))
 
+    report.limit_applied = applied
+    report.limit_eligible = eligible
     return report

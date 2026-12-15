@@ -199,6 +199,10 @@ def _collect_module(
 def collect_tests(path, ignore_paths=None, on_error=None):
     """Collect all tests under a path into an OrderedDict module -> [TestItem].
 
+    Traversal is deterministic: files are visited in sorted path order, and
+    tests within a module appear in docstring order. Collection order is the
+    order in which tests are uploaded and in which ``--limit`` is applied.
+
     ``on_error``: optional callable ``on_error(module_path, exc)`` invoked when a
     module cannot be parsed; the module is skipped instead of aborting the run.
     Files and directories matching DEFAULT_IGNORE_DIRS are never traversed.
@@ -211,8 +215,11 @@ def collect_tests(path, ignore_paths=None, on_error=None):
     else:
         module_paths = []
         for dirpath, dirnames, filenames in os.walk(path):
-            dirnames[:] = [d for d in dirnames if d not in DEFAULT_IGNORE_DIRS]
-            for filename in filenames:
+            # Sort for a deterministic traversal order (os.walk order is
+            # filesystem-dependent); collection order is the order in which
+            # tests are uploaded and --limit is applied.
+            dirnames[:] = sorted(d for d in dirnames if d not in DEFAULT_IGNORE_DIRS)
+            for filename in sorted(filenames):
                 full = os.path.join(dirpath, filename)
                 if full in ignore_paths:
                     continue

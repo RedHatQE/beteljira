@@ -26,6 +26,33 @@ matching transition, an ambiguous match, or an API error — is logged as a WARN
 case stays in its current status, and the command is not failed. The update path
 never transitions. Dry-run and `--resolve` make no workflow calls.
 
+## Bounded apply with `--limit`
+
+Both `test-case` and `test-run` accept `--limit N` (env: `BETELJIRA_LIMIT`).
+With `--execute`, at most N writes are applied — **creates and updates both
+count** — in **collection order**: source files are traversed in sorted path
+order, tests appear in docstring order within a file, and multiple
+`SOURCE_PATH` arguments are processed in argument order (deterministic across
+platforms). Eligible writes beyond the limit are reported as `skipped
+(limit)` and a final line `limited: applied N of M eligible` is printed
+(on stderr in JSON mode; the report shape is unchanged).
+
+Resolve/diff still covers every collected test — `--limit` scopes the write
+phase only. Dry-run is unchanged: the flag is accepted, the planned limit is
+echoed (`limit: N planned`), and nothing is written. Outcomes that produce no
+write (skipped tests, unchanged cases, outcomes with no matching Test Case)
+are not eligible and consume nothing. A failing write still consumes a slot.
+`0` disables the limit (default: unset); negative values are rejected.
+Re-running without `--limit` picks up the skipped items (beteljira is
+idempotent), so `--limit` is a canary for the first live apply — cf.
+`ansible-playbook --limit`, `terraform apply -target`.
+
+Note: in `test-run --execute`, the best-effort refresh of the Test Case's
+automation/source URL field (only-if-changed) is **not** governed by
+`--limit`; nor are `--activate` workflow transitions on created cases
+(activation rides on an item that already consumed a slot).
+See [upsert semantics](upsert-semantics.md#applying-only-the-first-n-writes-limit).
+
 ## Update scoping with `--update-fields` and `--show-all-diffs`
 
 `test-case` accepts `--update-fields a,b,c` (comma-separated) — overrides the

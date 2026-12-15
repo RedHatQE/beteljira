@@ -77,6 +77,15 @@ def activate_case(client, key):
     return True, None
 
 
+def effective_limit(limit):
+    """Normalize a ``--limit`` value: ``None``/``0`` disable the limit."""
+
+    if limit is None:
+        return None
+    limit = int(limit)
+    return limit if limit > 0 else None
+
+
 def steps_adf_document(pairs):
     """ADF document for the case Test Steps field (customfield_11498 on RHELTEST).
 
@@ -124,6 +133,12 @@ class UpsertReport:
     # (test, message) for conservative decisions (e.g. stored value kept unread).
     warnings: list = field(default_factory=list)
     dry_run: bool = True
+    # Set by the upsert functions when a write limit is active (see --limit).
+    # ``limit_applied`` counts write attempts (creates+updates); ``limit_eligible``
+    # counts the writes that would have been attempted without a limit.
+    limit: int | None = None
+    limit_applied: int | None = None
+    limit_eligible: int | None = None
 
     @property
     def ok(self):
@@ -319,6 +334,7 @@ def upsert_cases(
     repo=None,
     update_fields=None,
     activate=False,
+    limit=None,
 ):
     """Create or update Test Cases for collected tests.
 
@@ -350,12 +366,22 @@ def upsert_cases(
     no match, ambiguous match, or API error — is logged as a WARN and the
     case stays in its initial status; activation never fails the command.
     The update path never transitions.
+
+    ``limit`` caps the number of writes attempted in a real apply (creates
+    and updates both count), in collection order. Resolve/diff still covers
+    every test; eligible writes beyond the limit are reported as skipped
+    with reason ``"skipped (limit)"``. A failing write still consumes a
+    slot. ``None``/``0`` disables the limit. Ignored in dry-run mode.
     """
     report = UpsertReport(dry_run=dry_run)
     effective_update_fields = (
         profile.case_update_fields if update_fields is None else update_fields
     )
     warn_unknown_update_fields(effective_update_fields, profile)
+    limit = effective_limit(limit)
+    report.limit = limit
+    applied = 0
+    eligible = 0
 
     for test in tests:
         fields = build_case_payload(
@@ -397,9 +423,19 @@ def upsert_cases(
                     else:
                         report.skipped.append((test, f"{key}: no fields differ"))
                     continue
+                eligible += 1
+                if limit is not None and applied >= limit:
+                    report.skipped.append((test, "skipped (limit)"))
+                    continue
+                applied += 1
                 client.update_issue(key, plan.write_fields)
                 report.updated.append((test, key))
             else:
+                eligible += 1
+                if limit is not None and applied >= limit:
+                    report.skipped.append((test, "skipped (limit)"))
+                    continue
+                applied += 1
                 _persist_lookup_key(fields, test, profile)
                 fields["project"] = {"key": profile.project}
                 key = client.create_issue(fields)
@@ -422,6 +458,8 @@ def upsert_cases(
         except Exception as exc:  # noqa: BLE001 — collect, continue per test
             report.failed.append((test, str(exc)))
 
+    report.limit_applied = applied
+    report.limit_eligible = eligible
     return report
 
 

@@ -115,6 +115,25 @@ def _parse_update_fields(raw):
     return [part for part in fields if part]
 
 
+def _echo_limit_summary(report, limit, dry_run, err=False):
+    """Echo the ``--limit`` outcome line.
+
+    With ``--execute``: ``limited: applied N of M eligible`` (N = write
+    attempts in collection order, M = eligible writes found, including the
+    ones skipped because of the limit). In dry-run: a planned-limit note
+    (the limit never applies to a dry-run). ``limit`` of 0/None is silent.
+    """
+
+    if not limit:
+        return
+    if dry_run:
+        click.echo(f"limit: {limit} planned (dry-run — no writes performed)", err=err)
+        return
+    applied = getattr(report, "limit_applied", None) or 0
+    eligible = getattr(report, "limit_eligible", None) or 0
+    click.echo(f"limited: applied {applied} of {eligible} eligible", err=err)
+
+
 def _live_resolve_report(
     client,
     tests,
@@ -219,7 +238,7 @@ def _detect_repo(paths):
     return detect_repo(paths[0])
 
 
-def _print_report(report, dry_run):
+def _print_report(report, dry_run, limit=None):
     if dry_run:
         click.echo("DRY-RUN: no changes made to Jira")
         for test, _ in report.created:
@@ -241,6 +260,7 @@ def _print_report(report, dry_run):
         f"{len(report.created)} to create, {len(report.updated)} to update, "
         f"{len(report.skipped)} skipped, {len(report.failed)} failed"
     )
+    _echo_limit_summary(report, limit, dry_run)
 
 
 @click.group()
@@ -416,6 +436,21 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     default=False,
     help="Write to Jira. Without this flag, only a dry-run is performed.",
 )
+@click.option(
+    "--limit",
+    "limit",
+    default=None,
+    envvar="BETELJIRA_LIMIT",
+    type=click.IntRange(min=0),
+    help="Apply at most N writes (creates and updates both count) with "
+    "--execute. Resolve/diff still covers every test; eligible writes beyond "
+    "the limit are reported as 'skipped (limit)' and a final "
+    "'limited: applied N of M eligible' line is printed. Writes are applied "
+    "in collection order (sorted file path, then docstring order); a failing "
+    "write still consumes a slot. 0 disables the limit (default: unset); "
+    "negative values are rejected. No effect in dry-run. "
+    "Env: BETELJIRA_LIMIT.",
+)
 def test_case(
     source_path,
     profile_source,
@@ -429,6 +464,7 @@ def test_case(
     show_all_diffs,
     activate,
     execute,
+    limit,
 ):
     """Create or update Test Cases from docstrings (upsert; idempotent).
 
@@ -450,6 +486,11 @@ def test_case(
     each newly created case to Active via its workflow. Default off —
     created cases stay in their initial status (e.g. Draft). Failure never
     fails the command; the case is kept in its current status with a WARN.
+
+    --limit N caps the number of writes applied with --execute (creates and
+    updates both count, in collection order) — the first N eligible writes
+    are applied, the rest are reported as skipped (limit). Resolve/diff
+    still covers everything; ignored in dry-run.
     """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
@@ -485,6 +526,7 @@ def test_case(
                 repo=repo,
                 update_fields=effective_update_fields,
                 activate=activate,
+                limit=limit,
             )
         finally:
             client.close()
@@ -533,6 +575,7 @@ def test_case(
             )
             for t in tests
         ]
+        _echo_limit_summary(report, limit, dry_run=not execute, err=True)
         click.echo(json.dumps(payloads, indent=2))
         if not report.ok:
             raise SystemExit(1)
@@ -545,8 +588,9 @@ def test_case(
             f"{len(report.created)} to create, {len(report.updated)} to update, "
             f"{len(report.skipped)} skipped, {len(report.failed)} failed"
         )
+        _echo_limit_summary(report, limit, dry_run=True)
     else:
-        _print_report(report, dry_run=not execute)
+        _print_report(report, dry_run=not execute, limit=limit)
     if not report.ok:
         raise SystemExit(1)
 
@@ -681,6 +725,21 @@ def test_case(
     default=False,
     help="Write to Jira. Without this flag, only a dry-run is performed.",
 )
+@click.option(
+    "--limit",
+    "limit",
+    default=None,
+    envvar="BETELJIRA_LIMIT",
+    type=click.IntRange(min=0),
+    help="Apply at most N writes (creates and updates both count) with "
+    "--execute. Resolve still covers every matched outcome; eligible writes "
+    "beyond the limit are reported as 'skipped (limit)' and a final "
+    "'limited: applied N of M eligible' line is printed. Writes are applied "
+    "in collection order (sorted file path, then docstring order); a failing "
+    "write still consumes a slot. Outcomes that produce no write are not "
+    "eligible. 0 disables the limit (default: unset); negative values are "
+    "rejected. No effect in dry-run. Env: BETELJIRA_LIMIT.",
+)
 def test_run(
     junit_path,
     source_path,
@@ -708,8 +767,16 @@ def test_run(
     output_format,
     execute,
     junit_scope,
+    limit,
 ):
-    """Record jUnit results as Jira Test Results (upsert; idempotent)."""
+    """Record jUnit results as Jira Test Results (upsert; idempotent).
+
+    --limit N caps the number of writes applied with --execute (creates and
+    updates both count, in collection order) — the first N eligible writes
+    are applied, the rest are reported as skipped (limit). Outcomes that
+    produce no write (skipped tests, no matching Test Case) are not
+    eligible. Ignored in dry-run.
+    """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
     profile.project = project
@@ -845,11 +912,23 @@ def test_run(
 
         if execute:
             report = upsert_results(
-                client, items, profile, run, dry_run=False, assignee=resolution
+                client,
+                items,
+                profile,
+                run,
+                dry_run=False,
+                assignee=resolution,
+                limit=limit,
             )
         else:
             report = upsert_results(
-                None, items, profile, run, dry_run=True, assignee=resolution
+                None,
+                items,
+                profile,
+                run,
+                dry_run=True,
+                assignee=resolution,
+                limit=limit,
             )
     finally:
         if client is not None:
@@ -882,6 +961,7 @@ def test_run(
                     "accountId": None,
                     "reason": "not resolved (dry-run without --resolve)",
                 }
+        _echo_limit_summary(report, limit, dry_run=not execute, err=True)
         click.echo(
             json.dumps(
                 {
@@ -897,7 +977,7 @@ def test_run(
             raise SystemExit(1)
         return
 
-    _print_report(report, dry_run=not execute)
+    _print_report(report, dry_run=not execute, limit=limit)
     if output_format == "text":
         matched_summary = f"matched={len(matched)} unmatched={len(unmatched)}"
         if execute:
