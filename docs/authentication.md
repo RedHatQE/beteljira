@@ -69,7 +69,17 @@ $ beteljira test-run junit.xml tests/ --profile rheltest \
   never assigned. Lookup failures never fail the upload.
 - Only **created** Test Results carry the assignee. Test Cases are never
   assigned, and existing Test Results keep their assignee on update (a later
-  manual re-run does not re-attribute an existing result).
+  manual re-run does not re-attribute an existing result) — unless you opt in
+  to re-attribution (see below).
+- `--reattribute` (env `BETELJIRA_REATTRIBUTE`; default off) lifts the
+  update-path restriction: if the resolved assignee differs from the assignee
+  stored on the existing result, the update PUT carries the new assignee. Same
+  resolution rules, same bot/inactive refusal, same never-fail semantics; an
+  unresolvable assignee means no re-attribution plus a one-line warning. A
+  missing or unparseable stored assignee is treated as "different" and
+  re-attributed. Dry-run prints `ASSIGNEE-reattribute would set <name> from
+  <old> to <new>` (or `ASSIGNEE-reattribute skips: unchanged`) and writes
+  nothing (needs `--resolve`).
 - Dry-run: `--resolve` prints the resolved displayName/accountId (or the
   reason for leaving unassigned) per matched case without writing to Jira.
 - Attribution logs only displayName/accountId — raw email addresses are

@@ -258,3 +258,228 @@ def test_assignee_option_envvar_fallback():
     )
     assert option.envvar == "BETELJIRA_ASSIGNEE"
     assert option.default is None
+
+
+# ---------------------------------------------------------------- reattribute
+
+
+def _reattribute_setup(tmp_path, stored_assignee=None):
+    profile, tests, client, item, run = _setup(tmp_path)
+    first = upsert_results(
+        client,
+        [item],
+        profile,
+        run,
+        dry_run=False,
+        assignee=_resolved("99999:00000000-0000-0000-0000-000000000000", "Old Owner"),
+    )
+    result_key = first.created[0][1]
+    if stored_assignee is None:
+        stored_assignee = {"accountId": "88888:11111111-1111-1111-1111-111111111111"}
+    client.issues[result_key]["fields"]["assignee"] = stored_assignee
+    return profile, tests, client, item, run, result_key
+
+
+def test_reattribute_update_path_puts_new_assignee_when_different(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(tmp_path)
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=False, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    assert client.issues[result_key]["fields"]["assignee"] == {
+        "accountId": HUMAN["accountId"]
+    }
+    assert [a for _, a, _, _ in report.reattributed] == ["set"]
+
+
+def test_reattribute_unchanged_makes_no_assignee_write(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(
+        tmp_path, stored_assignee={"accountId": HUMAN["accountId"]}
+    )
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=False, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    # The update PUT happens (other fields) but must not carry an assignee.
+    update_calls = [f for k, f in client.update_calls if k == result_key]
+    assert update_calls and all("assignee" not in f for f in update_calls)
+    assert [a for _, a, _, _ in report.reattributed] == ["unchanged"]
+
+
+def test_reattribute_unresolvable_assignee_no_write_no_failure(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(tmp_path)
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = AssigneeResolution(reason="no exact emailAddress match in Jira user search")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=False, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    assert report.reattributed == []
+    update_calls = [f for k, f in client.update_calls if k == result_key]
+    assert update_calls and all("assignee" not in f for f in update_calls)
+    assert client.issues[result_key]["fields"]["assignee"] == {
+        "accountId": "88888:11111111-1111-1111-1111-111111111111"
+    }
+
+
+def test_reattribute_create_path_unaffected(tmp_path):
+    profile, tests, client, item, run = _setup(tmp_path)  # nothing exists yet
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item], profile, run, dry_run=False, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    result_key = report.created[0][1]
+    assert client.issues[result_key]["fields"]["assignee"] == {
+        "accountId": HUMAN["accountId"]
+    }
+    assert report.reattributed == []
+
+
+def test_reattribute_default_off_preserves_update_behavior(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(tmp_path)
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=False, assignee=res
+    )  # reattribute defaults to False
+    assert not report.failed
+    assert client.issues[result_key]["fields"]["assignee"] == {
+        "accountId": "88888:11111111-1111-1111-1111-111111111111"
+    }
+    assert report.reattributed == []
+
+
+def test_reattribute_dry_run_reports_would_set_and_writes_nothing(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(tmp_path)
+    before = {k: dict(v["fields"]) for k, v in client.issues.items()}
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=True, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    assert [a for _, a, _, _ in report.reattributed] == ["would-set"]
+    assert {k: v["fields"] for k, v in client.issues.items()} == before
+
+
+def test_reattribute_dry_run_unchanged_reports_skip(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(
+        tmp_path, stored_assignee={"accountId": HUMAN["accountId"]}
+    )
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=True, assignee=res, reattribute=True
+    )
+    assert [a for _, a, _, _ in report.reattributed] == ["unchanged"]
+
+
+def test_reattribute_dry_run_without_client_is_a_noop(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(tmp_path)
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        None, [item2], profile, run, dry_run=True, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    assert report.reattributed == []
+
+
+def test_reattribute_malformed_stored_assignee_is_reattributed(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(
+        tmp_path, stored_assignee={"displayName": "No Account Id"}
+    )
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=False, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    assert client.issues[result_key]["fields"]["assignee"] == {
+        "accountId": HUMAN["accountId"]
+    }
+    assert [a for _, a, _, _ in report.reattributed] == ["set"]
+
+
+def test_reattribute_missing_stored_assignee_is_reattributed(tmp_path):
+    profile, tests, client, item, run, result_key = _reattribute_setup(tmp_path)
+    client.issues[result_key]["fields"].pop("assignee")
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    res = _resolved(HUMAN["accountId"], "J.C. Molet")
+    report = upsert_results(
+        client, [item2], profile, run, dry_run=False, assignee=res, reattribute=True
+    )
+    assert not report.failed
+    assert client.issues[result_key]["fields"]["assignee"] == {
+        "accountId": HUMAN["accountId"]
+    }
+    assert [a for _, a, _, _ in report.reattributed] == ["set"]
+
+
+def test_reattribute_never_assigns_a_bot(tmp_path):
+    # A bot-shaped value resolves to unassigned, so re-attribution is impossible.
+    bot = dict(HUMAN, accountType="app", displayName="CSI Client Tools Bugs Bot")
+    stub = StubClient(users=[bot])
+    resolution = resolve_assignee(stub, "jmolet")
+    assert not resolution.resolved
+    profile, tests, client, item, run, result_key = _reattribute_setup(tmp_path)
+    item2 = ResultItem(test=tests[0], outcome=_outcome(), case_key=item.case_key)
+    report = upsert_results(
+        client,
+        [item2],
+        profile,
+        run,
+        dry_run=False,
+        assignee=resolution,
+        reattribute=True,
+    )
+    assert not report.failed
+    assert report.reattributed == []
+    assert client.issues[result_key]["fields"]["assignee"] == {
+        "accountId": "88888:11111111-1111-1111-1111-111111111111"
+    }
+
+
+def test_reattribute_option_envvar_fallback():
+    """The --reattribute flag falls back to BETELJIRA_REATTRIBUTE (flag > env)."""
+    from beteljira import cli
+
+    option = next(
+        p for p in cli.test_run.params if getattr(p, "name", None) == "reattribute"
+    )
+    assert option.envvar == "BETELJIRA_REATTRIBUTE"
+    assert option.is_flag
+    assert option.default is False
+
+
+def test_print_report_renders_reattribute_lines(capsys):
+    import beteljira.cli as cli
+    from beteljira.testcases import UpsertReport
+
+    report = UpsertReport(dry_run=True)
+    test = type("T", (), {"module": "m", "name": "t"})()
+    report.reattributed = [
+        (test, "would-set", "Old Owner", "J.C. Molet"),
+        (test, "unchanged", "J.C. Molet", "J.C. Molet"),
+    ]
+    cli._print_report(report, dry_run=True)
+    out = capsys.readouterr().out
+    assert "ASSIGNEE-reattribute would set m::t from Old Owner to J.C. Molet" in out
+    assert "ASSIGNEE-reattribute skips: unchanged" in out
+
+
+def test_print_report_renders_reattribute_set_line(capsys):
+    import beteljira.cli as cli
+    from beteljira.testcases import UpsertReport
+
+    report = UpsertReport(dry_run=False)
+    test = type("T", (), {"module": "m", "name": "t"})()
+    report.reattributed = [(test, "set", "Old Owner", "J.C. Molet")]
+    cli._print_report(report, dry_run=False)
+    out = capsys.readouterr().out
+    assert "ASSIGNEE-reattribute set m::t from Old Owner to J.C. Molet" in out

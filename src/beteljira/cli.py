@@ -439,6 +439,14 @@ def _print_report(report, dry_run, limit=None):
             click.echo(f"  UPDATED {key} ({test.module}::{test.name})")
     for test, reason in report.skipped:
         click.echo(f"  SKIP {test.module}::{test.name} — {reason}")
+    for test, action, old, new in getattr(report, "reattributed", []):
+        name = f"{test.module}::{test.name}"
+        if action == "would-set":
+            click.echo(f"  ASSIGNEE-reattribute would set {name} from {old} to {new}")
+        elif action == "set":
+            click.echo(f"  ASSIGNEE-reattribute set {name} from {old} to {new}")
+        elif action == "unchanged":
+            click.echo(f"  ASSIGNEE-reattribute skips: unchanged ({name})")
     for test, message in report.warnings:
         click.echo(f"  WARN {test.module}::{test.name} — {message}", err=True)
     for test, error in report.failed:
@@ -920,7 +928,24 @@ def test_case(
     "accountId. If resolution fails or is ambiguous, results are created "
     "unassigned (this never fails the upload). Precedence: --assignee > "
     "BETELJIRA_ASSIGNEE. Test Cases are never assigned; existing Test Results "
-    "keep their assignee on update.",
+    "keep their assignee on update unless --reattribute is given.",
+)
+@click.option(
+    "--reattribute",
+    "reattribute",
+    is_flag=True,
+    default=False,
+    envvar="BETELJIRA_REATTRIBUTE",
+    help="Opt-in, update path only: when the result already exists, PUT the "
+    "resolved --assignee onto it if it differs from the stored assignee "
+    "(default: updates never touch the assignee). The create path is "
+    "unchanged. Requires --assignee; an unresolvable assignee means no "
+    "re-attribution (one-line warning, never fails the run). A missing or "
+    "unparseable stored assignee is treated as different and re-attributed. "
+    "Bot/shared/inactive accounts are never assigned. Dry-run prints "
+    "'ASSIGNEE-reattribute would set ...' / 'ASSIGNEE-reattribute skips: "
+    "unchanged' and writes nothing (needs --resolve to read the stored "
+    "assignee). Env: BETELJIRA_REATTRIBUTE.",
 )
 @click.option(
     "--junit",
@@ -1021,6 +1046,7 @@ def test_run(
     build_url,
     report_url,
     assignee,
+    reattribute,
     labels,
     extra_properties,
     resolve,
@@ -1043,6 +1069,13 @@ def test_run(
     styled single-file table; .md = Markdown pipe table; format inferred
     from the extension). Written atomically; failure to write warns and
     never fails the command. Informational only.
+
+    --reattribute (env BETELJIRA_REATTRIBUTE): opt-in, update path only.
+    Re-assign an existing Test Result to the resolved --assignee when it
+    differs from the stored assignee (default: updates never touch the
+    assignee). Unresolvable assignee means no re-attribution (one-line
+    warning, never fails the run). Dry-run prints what would change and
+    writes nothing.
     """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
@@ -1199,6 +1232,7 @@ def test_run(
                 dry_run=False,
                 assignee=resolution,
                 limit=limit,
+                reattribute=reattribute,
             )
         else:
             report = upsert_results(
@@ -1209,12 +1243,28 @@ def test_run(
                 dry_run=True,
                 assignee=resolution,
                 limit=limit,
+                reattribute=reattribute,
             )
     finally:
         if client is not None:
             client.close()
 
-    if resolution is not None and resolution.resolved and report.updated:
+    if reattribute:
+        if not assignee_value:
+            click.echo(
+                "  WARN --reattribute has no effect without --assignee", err=True
+            )
+        elif resolution is None:
+            click.echo(
+                "  NOTE --reattribute is set but dry-run does not contact Jira "
+                "without --resolve; stored assignee not checked",
+                err=True,
+            )
+        elif not resolution.resolved:
+            click.echo(
+                f"  WARN --reattribute not applied: {resolution.reason}", err=True
+            )
+    elif resolution is not None and resolution.resolved and report.updated:
         click.echo(
             "  NOTE assignee applies to newly created Test Results only; "
             f"{len(report.updated)} existing result(s) kept their current assignee",
