@@ -3,10 +3,12 @@
 
 Profiles may spell any Jira field slot as:
 
-* a field id — ``customfield_11498`` (passed through untouched), or
+* a field id — ``customfield_11498`` (case-insensitive, passed through with
+  canonical casing), or
 * a known system field — ``summary``, ``description``, ``components``,
   ``labels``, ``fixVersions``, ``assignee``, ``issuetype``, ``parent``,
-  ``reporter``, ``project``, ``status`` (case-insensitive, untouched), or
+  ``reporter``, ``project``, ``status`` (case-insensitive, spelled with
+  canonical casing), or
 * a human-readable field **name** as shown in the Jira UI
   (``"Test Steps"``, ``"Tier"``) — resolved at run time.
 
@@ -18,8 +20,8 @@ case-insensitive comparison of the (whitespace-trimmed) name. Outcomes:
 * exactly one match → the slot is rewritten to the matching field id;
 * zero matches → the original token is kept and a warning lists similarly
   named candidates (best-effort substring match, capped);
-* more than one match → the first match is kept and a warning lists all of
-  the matches.
+* more than one match → the first match is kept and a warning lists the
+  matches (capped).
 
 The ``/field`` endpoint is only called when at least one profile slot needs
 resolving; profiles written entirely in field ids (like the built-ins) never
@@ -36,23 +38,23 @@ import re
 
 logger = logging.getLogger(__name__)
 
-CUSTOMFIELD_RE = re.compile(r"customfield_\d+\Z", re.IGNORECASE)
+CUSTOMFIELD_RE = re.compile(r"customfield_[0-9]+\Z", re.IGNORECASE)
 
-SYSTEM_FIELDS = frozenset(
-    {
-        "summary",
-        "description",
-        "components",
-        "labels",
-        "fixversions",
-        "assignee",
-        "issuetype",
-        "parent",
-        "reporter",
-        "project",
-        "status",
-    }
-)
+_SYSTEM_FIELD_CANONICAL = {
+    "summary": "summary",
+    "description": "description",
+    "components": "components",
+    "labels": "labels",
+    "fixversions": "fixVersions",
+    "assignee": "assignee",
+    "issuetype": "issuetype",
+    "parent": "parent",
+    "reporter": "reporter",
+    "project": "project",
+    "status": "status",
+}
+
+SYSTEM_FIELDS = frozenset(_SYSTEM_FIELD_CANONICAL)
 
 # Profile attributes holding a single Jira field id/name.
 _SINGLE_FIELD_ATTRS = (
@@ -83,12 +85,24 @@ class FieldResolutionError(RuntimeError):
     """The /field listing could not be fetched; names cannot be resolved."""
 
 
-def is_passthrough_token(value):
-    """True when `value` is already a field id or a known system field."""
+def passthrough_canonical(value):
+    """Canonical spelling of a field id / known system field, or None.
+
+    ``customfield_11498`` and system fields are recognized case-insensitively;
+    the returned token uses the canonical casing (a ``customfield_NNNNN`` id
+    lowercased, system fields spelled as Jira expects them, e.g.
+    ``fixVersions``), so a profile that "works" in JQL also round-trips as a
+    REST payload key.
+    """
     token = str(value).strip()
     if CUSTOMFIELD_RE.fullmatch(token):
-        return True
-    return token.lower() in SYSTEM_FIELDS
+        return token.lower()
+    return _SYSTEM_FIELD_CANONICAL.get(token.lower())
+
+
+def is_passthrough_token(value):
+    """True when `value` is already a field id or a known system field."""
+    return passthrough_canonical(value) is not None
 
 
 class FieldResolver:
@@ -110,6 +124,12 @@ class FieldResolver:
                 f"could not list Jira fields (GET /field): {exc}. "
                 "Use customfield_NNNNN ids in the profile, or fix Jira access."
             ) from exc
+        if not isinstance(fields, list):
+            raise FieldResolutionError(
+                f"GET /field returned {type(fields).__name__}, expected a list "
+                "of field objects. Use customfield_NNNNN ids in the profile, "
+                "or fix Jira access."
+            )
         by_name: dict[str, list[tuple[str, str]]] = {}
         all_fields = []
         for entry in fields or []:
@@ -141,8 +161,14 @@ class FieldResolver:
         itself cannot be fetched.
         """
         token = str(value).strip()
-        if is_passthrough_token(token):
-            return token, None
+        canonical = passthrough_canonical(token)
+        if canonical is not None:
+            return canonical, None
+        if not token:
+            return token, (
+                "empty field token in the profile; keeping it as-is. "
+                "Remove it or give the slot a field id or name."
+            )
         cached = self._resolved.get(token)
         if cached is not None:
             return cached
@@ -167,7 +193,12 @@ class FieldResolver:
                 f"as-is. {hint}",
             )
         else:
-            listing = ", ".join(f'"{name}" ({fid})' for fid, name in matches)
+            listing = ", ".join(
+                f'"{name}" ({fid})' for fid, name in matches[:_MAX_CANDIDATES]
+            )
+            extra = len(matches) - _MAX_CANDIDATES
+            if extra > 0:
+                listing += f", +{extra} more"
             result = (
                 matches[0][0],
                 f"Jira field {token!r} matched {len(matches)} fields by name "
@@ -181,7 +212,8 @@ def resolve_tokens(tokens, resolver):
     """Resolve a raw list of field tokens with an existing resolver.
 
     Returns ``(resolved_list, warnings)``. Field ids and known system fields
-    pass through untouched; names are resolved (or kept with a warning).
+    pass through (with canonical casing); names are resolved (or kept with a
+    warning).
     """
     out, warnings = [], []
     for item in tokens:
