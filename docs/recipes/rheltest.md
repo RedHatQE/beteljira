@@ -51,6 +51,11 @@ tests never tracked).
 - **Scoped upload**: pass `--junit <junit.xml>` (env `BETELJIRA_JUNIT`) to
   restrict the corpus to the tests present in that jUnit — e.g. the tier1
   junit from the compose — instead of "the whole suite" or marker tricks.
+- **Activation is opt-in**: created Test Cases stay Draft by default. Pass
+  `--activate` (env `BETELJIRA_ACTIVATE=1`) to transition each newly created
+  case to Active via the RHELTEST workflow (transition whose target is
+  "Active"; update path never transitions; failure keeps the case in Draft
+  with a WARN and never fails the run).
 
 ```console
 $ beteljira test-case integration-tests/ --profile rheltest \
@@ -106,6 +111,13 @@ $ beteljira test-run junit.xml integration-tests/ --profile rheltest \
 | parameters | customfield_11498 |
 | run context | description (ADF table) |
 | outcome | workflow transition (PASS=3 / FAIL=4 / BLOCKED=5) |
+
+Compose Version (customfield_11500) and Component Fix Version(s)
+(customfield_10742) are **not on the Test Result create screen** — beteljira
+sets them via a follow-up PUT right after creating the result (the same
+create→edit pattern both prior-art uploaders use). If that PUT fails, the
+created result is kept and the failure is reported as
+`created <key> but setting <field> failed: <err>`; the run is not aborted.
 
 ## One result per fixVersion per case
 

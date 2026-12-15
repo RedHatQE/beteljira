@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); semver.
 
+## [Unreleased]
+
+### Added
+- `beteljira test-case --activate` (env `BETELJIRA_ACTIVATE=1`) — opt-in, **create path only**. Newly created Test Cases are transitioned to Active via the workflow: beteljira queries the issue's available transitions and picks the one whose target is "Active" (matched case-insensitively on the transition or target status name; an exact `Active` match is preferred). Update path never transitions. Any failure — unknown transition, no match, ambiguous match, API error — is logged as a WARN, the case stays in its current status, and the command never fails. Draft-by-default is unchanged (estate-Active is opt-in). Default off; dry-run/`--resolve` make no workflow calls.
+
+### Fixed
+- **Test Result Compose Version (and Component Fix Version(s)) are now set via a post-create follow-up PUT.** RHELTEST's Test Result create screen does not carry Compose Version (`customfield_11500`; `11501` stage / `11178` general prod) or Component Fix Version(s) (`customfield_10742`) — creates silently stored them empty (update path already worked; both prior-art uploaders document create→edit). After `create_issue`, beteljira PUTs the configured compose field (when non-empty) and the component-version field (when set) as two follow-up writes. A failed PUT keeps the created issue (never rolled back), logs an error, records `created <key> but setting <field> failed: <err>` in the report, and never aborts the run.
+
 ## [0.1.0] — 2026-12-15
 
 ### Added

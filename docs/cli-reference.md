@@ -14,6 +14,18 @@ at the jUnit produced by the run you want to mirror (e.g. CI's tier1 junit) to
 upload exactly the tests that would be selected for a run. beteljira prints
 how many tests were kept and filtered out.
 
+## Activating newly created Test Cases with `--activate`
+
+`test-case` accepts `--activate` (env: `BETELJIRA_ACTIVATE`) — **opt-in, create path
+only**. Newly created Test Cases normally stay in their initial workflow status
+(e.g. Draft on RHELTEST). With `--activate`, each created case is transitioned to
+**Active** via its available workflow transitions: beteljira picks the transition
+whose target status is "Active" (matched case-insensitively on the transition or
+target status name; an exact `Active` match is preferred). Failure anywhere — no
+matching transition, an ambiguous match, or an API error — is logged as a WARN, the
+case stays in its current status, and the command is not failed. The update path
+never transitions. Dry-run and `--resolve` make no workflow calls.
+
 ## Update scoping with `--update-fields` and `--show-all-diffs`
 
 `test-case` accepts `--update-fields a,b,c` (comma-separated) — overrides the

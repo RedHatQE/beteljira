@@ -12,11 +12,28 @@ field):
 2. **Found** → fetch it and PUT only the fields that differ (see
    [Targeted writes and field-level diffing](#targeted-writes-and-field-level-diffing));
    if nothing differs the case is skipped and not written
-3. **Not found** → create it
+3. **Not found** → create it (see
+   [Activation on create](#activation-on-create))
 
 Lookup = exact match on the profile's `lookup.field` (custom field, or a
 label like `tc-<uuid>` on vanilla Jira). There is deliberately no fuzzy match:
 if `:id:` is wrong or missing, a new Test Case is created.
+
+## Activation on create
+
+By default, newly created Test Cases stay in their initial workflow status
+(e.g. Draft on RHELTEST) — beteljira never activates on its own. With
+`beteljira test-case --activate` (env `BETELJIRA_ACTIVATE=1`), the **create
+path only** transitions each newly created case to **Active**: beteljira
+queries the issue's available transitions and picks the one whose target is
+"Active" — matched case-insensitively on the transition name or the target
+status name. When several match, an exact `Active` (transition or target
+status) is preferred; if no single transition can be picked unambiguously
+the case is kept in its current status. The update path never transitions,
+and activation failure — unknown transition, no match, ambiguous match, or
+API error — is logged as a WARN and never fails the command. This mirrors
+the estate-Active opt-in used by the kernel-FS prior art; Draft-by-default
+remains the safe baseline.
 
 ## Targeted writes and field-level diffing
 
@@ -127,6 +144,20 @@ For each jUnit outcome (after or during correlation):
    `upsert.match` fields and the same label set (ignoring `upsert.ignore_labels`)
 3. **Found** → update it and re-apply the PASS/FAIL transition
 4. **Not found** → create it and apply the transition
+
+**Compose Version and Component Fix Version(s) are set via a post-create
+follow-up PUT.** RHELTEST's Test Result create screen does not carry Compose
+Version (`customfield_11500`; `11501` on stage, `11178` on general prod) or
+Component Fix Version(s) (`customfield_10742`) — a create carrying them is
+silently stored as empty (the same create→edit split both prior-art uploaders
+document). After `create_issue`, beteljira PUTs the Compose Version (when
+configured and non-empty) and the Component Fix Version(s) (when set) as two
+follow-up writes, which the create screen accepts. If a follow-up PUT fails,
+the created Test Result is **kept** (never rolled back), an error is logged,
+the failure is recorded as `created <key> but setting <field> failed: <err>`
+in the report (so it is visible and the command exits non-zero), and the run
+continues — a Compose Version miss never aborts the upload. The update path
+is unchanged (already a full targeted PUT).
 
 **Assignee** (`--assignee` / `BETELJIRA_ASSIGNEE`) is set on **created**
 results only. On the update path the assignee is left untouched — attribution

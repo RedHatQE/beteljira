@@ -56,7 +56,11 @@ update_fields = ["customfield_10933"]
 [result]
 summary = "{classname}.{name}"               # {classname} = Class or module leaf, {name} = test name
 parameter_field = "customfield_11498"        # where "(p1, p2)" is written for parametrized runs
-compose_field = "customfield_11500"          # Compose Version
+compose_field = "customfield_11500"          # Compose Version — differs per instance:
+                                           # 11500 RHELTEST prod, 11501 RHELTEST stage,
+                                           # 11178 general prod. Not on the create
+                                           # screen: set via post-create PUT (see
+                                           # upsert-semantics.md, "Test Results").
 fix_version_field = "fixVersions"            # standard field
 architecture_field = "customfield_10772"     # option
 component_version_field = "customfield_10742"
