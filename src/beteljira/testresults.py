@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Build and upsert Test Result issues from jUnit outcomes."""
 
+import logging
 import re
 from dataclasses import dataclass, field
 
@@ -12,6 +13,8 @@ from beteljira.fields import (
     truncate_summary,
 )
 from beteljira.testcases import UpsertReport
+
+logger = logging.getLogger(__name__)
 
 _FIX_VERSION_RE = re.compile(r"(?i)rhel-?(\d+)\.(\d+)")
 
@@ -367,6 +370,37 @@ def upsert_results(client, items, profile, run, *, dry_run=True, assignee=None):
                     create_fields["assignee"] = {"accountId": assignee.account_id}
                 key = client.create_issue(create_fields)
                 client.transition_issue(key, transition)
+                # RHELTEST does not carry Compose Version (and Component Fix
+                # Version(s)) on the create screen; like the prior-art
+                # uploaders, set them via a follow-up PUT. A PUT failure never
+                # rolls back the created issue and never aborts the run — it is
+                # logged and reported as a failure naming the created key.
+                post_create = []
+                if profile.result_compose_field and run.compose:
+                    post_create.append((profile.result_compose_field, run.compose))
+                if profile.result_component_version_field and run.component_versions:
+                    post_create.append(
+                        (
+                            profile.result_component_version_field,
+                            ", ".join(run.component_versions),
+                        )
+                    )
+                for field_name, value in post_create:
+                    try:
+                        client.update_issue(key, {field_name: value})
+                    except Exception as exc:  # noqa: BLE001 — report, continue
+                        logger.error(
+                            "created %s but setting %s failed: %s",
+                            key,
+                            field_name,
+                            exc,
+                        )
+                        report.failed.append(
+                            (
+                                test,
+                                f"created {key} but setting {field_name} failed: {exc}",
+                            )
+                        )
                 report.created.append((test, key))
         except Exception as exc:  # noqa: BLE001 — collect and continue
             report.failed.append((test, str(exc)))

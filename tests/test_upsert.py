@@ -623,3 +623,157 @@ def test_parameter_match_ignores_boilerplate_prose(tmp_path):
         dry_run=False,
     )
     assert second.updated and not second.created
+
+
+class FailingUpdateFakeJira(FakeJira):
+    """FakeJira whose update_issue fails for the given field names."""
+
+    def __init__(self, fail_on=()):
+        super().__init__()
+        self.fail_on = set(fail_on)
+
+    def update_issue(self, key, fields):
+        if any(name in self.fail_on for name in fields):
+            raise JiraClientError("HTTP 400: Field cannot be set on this screen")
+        return super().update_issue(key, fields)
+
+
+def _create_result(
+    client,
+    case_key,
+    test,
+    *,
+    compose="RHEL-10.4-20261125.1",
+    component_versions=(),
+    profile=None,
+):
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=test, outcome=outcome, case_key=case_key)
+    run = RunContext(
+        compose=compose,
+        architecture="x86_64",
+        test_cycle="CTC1",
+        component_versions=list(component_versions),
+    )
+    return upsert_results(client, [item], profile, run, dry_run=False)
+
+
+def test_create_issues_post_create_put_for_compose_and_component_version(tmp_path):
+    """Compose Version is not on the RHELTEST create screen: set via follow-up PUT."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    report = _create_result(
+        client,
+        case_key,
+        tests[0],
+        component_versions=["rpm-name-1.2.3-4.el10"],
+        profile=profile,
+    )
+    assert not report.failed
+    result_key = report.created[0][1]
+    assert (result_key, {"customfield_11500": "RHEL-10.4-20261125.1"}) in (
+        client.update_calls
+    )
+    assert (result_key, {"customfield_10742": "rpm-name-1.2.3-4.el10"}) in (
+        client.update_calls
+    )
+    stored = client.issues[result_key]["fields"]
+    assert stored["customfield_11500"] == "RHEL-10.4-20261125.1"
+    assert stored["customfield_10742"] == "rpm-name-1.2.3-4.el10"
+
+
+def test_create_post_create_put_failure_keeps_issue_and_reports(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FailingUpdateFakeJira(fail_on={"customfield_11500"})
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    report = _create_result(
+        client,
+        case_key,
+        tests[0],
+        component_versions=["rpm-name-1.2.3-4.el10"],
+        profile=profile,
+    )
+    # The created issue is kept (no rollback) …
+    result_key = report.created[0][1]
+    assert result_key in client.issues
+    # … the failure names the created key and the field …
+    failed_messages = [message for _, message in report.failed]
+    assert any(
+        f"created {result_key} but setting customfield_11500 failed" in message
+        for message in failed_messages
+    )
+    # … the other field is still applied (separate PUT) …
+    assert (result_key, {"customfield_10742": "rpm-name-1.2.3-4.el10"}) in (
+        client.update_calls
+    )
+    # … and the PASS/FAIL transition still happened.
+    assert (result_key, profile.transition_pass) in client.transition_calls
+
+
+def test_create_post_create_put_failure_does_not_abort_run(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FailingUpdateFakeJira(fail_on={"customfield_11500"})
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    items = [
+        ResultItem(
+            test=test,
+            outcome=JUnitOutcome(
+                classname="x",
+                name=test.name,
+                base_id="x",
+                parameters=str(index),
+                status="passed",
+                message=None,
+                time=0.1,
+            ),
+            case_key=case_key,
+        )
+        for index, test in enumerate(tests)
+    ]
+    run = RunContext(compose="RHEL-10.4-20261125.1", architecture="x86_64")
+    report = upsert_results(client, items, profile, run, dry_run=False)
+    # Both results were created despite both PUT failures.
+    assert len(report.created) == len(tests)
+    assert len(report.failed) == len(tests)
+
+
+def test_dry_run_makes_no_post_create_put(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+    client.update_calls.clear()
+
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+    run = RunContext(compose="RHEL-10.4-20261125.1", architecture="x86_64")
+    report = upsert_results(client, [item], profile, run, dry_run=True)
+    assert report.created  # would-create is still reported
+    assert client.update_calls == []
