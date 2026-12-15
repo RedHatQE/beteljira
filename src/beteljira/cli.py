@@ -51,13 +51,20 @@ from beteljira.validate import (
 )
 
 
-def _resolve_fields_or_die(profile, client, update_fields=None):
+def _resolve_fields_or_die(profile, client, update_fields=None, *, strict=True):
     """Resolve Jira field names → ids on the profile (name→id at run time).
 
     Only called when a client is configured; offline flows skip resolution
     silently. Also resolves an explicit ``--update-fields`` override list so
     names match the (resolved) payload keys. Returns the resolved
     ``update_fields`` list (or the input unchanged when there is no client).
+
+    ``strict``: when the ``/field`` listing cannot be fetched, raise
+    (``ClickException``) instead of returning the tokens unresolved. Callers
+    pass ``strict=execute or resolve``: a run that will write (or do a live
+    resolve) fails fast before doing any damage; a plain dry-run that only
+    happens to have credentials configured warns and proceeds — it writes
+    nothing, so an unreachable ``/field`` must not hold it hostage.
     """
     if client is None:
         return update_fields
@@ -71,7 +78,16 @@ def _resolve_fields_or_die(profile, client, update_fields=None):
             warnings += [w for w in extra if w not in warnings]
             update_fields = resolved
     except fieldmap.FieldResolutionError as exc:
-        raise click.ClickException(str(exc)) from exc
+        if strict:
+            raise click.ClickException(
+                f"{exc} (or pass --update-fields '' to perform no case updates)"
+            ) from exc
+        click.echo(
+            f"  WARN could not resolve field names (GET /field failed) — "
+            f"keeping them as-is: {exc}",
+            err=True,
+        )
+        return update_fields
     for warning in warnings:
         click.echo(f"  WARN {warning}", err=True)
     return update_fields
@@ -721,7 +737,9 @@ def test_case(
     repo = _detect_repo(source_path)
 
     client = _client_or_die(jira_url) if execute or resolve else _try_client(jira_url)
-    effective_update_fields = _resolve_fields_or_die(profile, client, raw_update_fields)
+    effective_update_fields = _resolve_fields_or_die(
+        profile, client, raw_update_fields, strict=execute or resolve
+    )
     live_resolve = client is not None and not execute
     unknown = warn_unknown_update_fields(effective_update_fields, profile)
     if unknown:
@@ -1071,7 +1089,7 @@ def test_run(
     client = None
     if execute or resolve:
         client = _client_or_die(jira_url)
-    _resolve_fields_or_die(profile, client)
+    _resolve_fields_or_die(profile, client, strict=execute or resolve)
 
     # Assignee resolution (read-only). Only possible when we may talk to
     # Jira (--execute, or dry-run with --resolve). Never fails the run.
