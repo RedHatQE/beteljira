@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); semver.
 
-## [0.1.0] — unreleased
+## [0.1.0] — 2026-12-15
 
 ### Added
 - Initial public release.
