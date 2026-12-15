@@ -466,9 +466,7 @@ def upsert_results(
                             and assignee.resolved
                             and isinstance(existing, dict)
                         ):
-                            action, old, new = _reattribute_decision(
-                                existing, assignee
-                            )
+                            action, old, new = _reattribute_decision(existing, assignee)
                             if action == "set" and (
                                 _stored_account_id(
                                     (existing.get("fields") or {}).get("assignee")
