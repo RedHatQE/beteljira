@@ -35,8 +35,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install python3 and pip
+      - name: Install python3, pip and git
         run: |
+          dnf --setopt install_weak_deps=False install -y git
           dnf --setopt install_weak_deps=False install -y python python3-pip || true
           dnf --setopt install_weak_deps=False install -y python${{ matrix.python-version }} python3-pip
 
