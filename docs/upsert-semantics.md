@@ -168,6 +168,38 @@ not re-attribute an existing result. See
 This implements the RHELTEST User Guide rule of *one Test Result per
 fixVersion per Test Case*.
 
+### Dry-run output: matched/unmatched and would-create
+
+A plain `test-run` dry-run **makes no Jira calls**. Every non-skipped jUnit
+outcome is counted and printed as a would-create; the final summary line
+`matched=N unmatched=M would-create=K` uses `matched`/`unmatched` for the
+jUnit↔source correlation only (outcomes whose classname maps to a collected
+test vs. outcomes present in the jUnit but not collectable from `SOURCE_PATH`)
+— it says nothing about whether the parent Test Cases exist. "0 to update" is
+therefore structural in a plain dry-run, not a lookup result.
+
+`test-run --resolve` performs live **read-only** Jira calls and the dry-run
+then accounts for outcomes exactly as an apply would, minus the writes:
+outcomes whose Test Case resolves to nothing are printed as
+`SKIP <test> — no matching Test Case found` (named, not just counted), and an
+outcome matching an existing Test Result prints `WOULD UPDATE <key>` instead of
+`WOULD CREATE`. The summary line appends `would-update=U` when at least one
+would-update exists. Zero writes are made in either mode without `--execute`.
+
+!!! warning "Reading RHELTEST dry-runs for rhc"
+    rhc's imported RHELTEST Test Cases cover only a fraction of the tier1
+    suite — a 2026-12 JQL sweep found **10 of 53** distinct rhc tier1 tests
+    resolve to an existing imported case. A plain dry-run of something like
+    `pytest -m tier1` therefore prints a would-create number that is mostly
+    *outcomes whose Test Case does not exist yet*: at apply time those
+    outcomes are skipped as `no matching Test Case found`, and re-running
+    after `test-case` has imported the missing cases is the intended
+    sequence. Always read `test-run --resolve` output (or run `test-case`
+    first, then re-dry-run) before quoting any "to create" number for an
+    rhc change as if it were the number of Test Results that will actually
+    be written. The same asymmetry does not apply to insights-client, where
+    the imported corpus resolves almost completely.
+
 ## One fixVersion, one result
 
 If you run the same suite against rhel-10.4 and rhel-10.5, two Test Results

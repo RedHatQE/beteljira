@@ -791,3 +791,85 @@ def test_dry_run_makes_no_post_create_put(tmp_path):
     report = upsert_results(client, [item], profile, run, dry_run=True)
     assert report.created  # would-create is still reported
     assert client.update_calls == []
+
+
+def test_dry_run_with_client_names_unmatched_outcomes(tmp_path):
+    """--resolve: outcomes with no resolved Test Case are named skips, not would-creates."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=None)
+    run = RunContext(compose="RHEL-10.4-20261125.1", architecture="x86_64")
+    report = upsert_results(client, [item], profile, run, dry_run=True)
+    assert not report.created
+    assert [reason for _, reason in report.skipped] == ["no matching Test Case found"]
+    assert client.created_keys == []  # zero writes
+    assert client.update_calls == []
+
+
+def test_dry_run_with_client_counts_would_update(tmp_path):
+    """--resolve: an outcome matching an existing result is a would-update, read-only."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = FakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+    _create_result(client, case_key, tests[0], profile=profile)
+    client.update_calls.clear()
+    client.created_keys.clear()
+    client.transition_calls.clear()
+
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=case_key)
+    run = RunContext(
+        compose="RHEL-10.4-20261125.1",
+        architecture="x86_64",
+        test_cycle="CTC1",
+    )
+    report = upsert_results(client, [item], profile, run, dry_run=True)
+    assert not report.created
+    assert len(report.updated) == 1  # WOULD UPDATE, not WOULD CREATE
+    assert not report.skipped
+    assert client.update_calls == []  # zero writes
+    assert client.created_keys == []
+    assert client.transition_calls == []
+
+
+def test_plain_dry_run_without_client_counts_would_create(tmp_path):
+    """Plain dry-run (no creds): every non-skipped outcome is a would-create."""
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    outcome = JUnitOutcome(
+        classname="x",
+        name="test_with_docstring",
+        base_id="x",
+        parameters=None,
+        status="passed",
+        message=None,
+        time=0.1,
+    )
+    item = ResultItem(test=tests[0], outcome=outcome, case_key=None)
+    run = RunContext(compose="RHEL-10.4-20261125.1", architecture="x86_64")
+    report = upsert_results(None, [item], profile, run, dry_run=True)
+    assert len(report.created) == 1
+    assert not report.updated
+    assert not report.skipped

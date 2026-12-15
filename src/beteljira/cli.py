@@ -1189,7 +1189,7 @@ def test_run(
             )
         else:
             report = upsert_results(
-                None,
+                client,
                 items,
                 profile,
                 run,
@@ -1263,6 +1263,8 @@ def test_run(
             matched_summary += f" created={len(report.created)}"
         else:
             matched_summary += f" would-create={len(report.created)}"
+            if report.updated:
+                matched_summary += f" would-update={len(report.updated)}"
         click.echo(matched_summary)
     if not report.ok:
         raise SystemExit(1)

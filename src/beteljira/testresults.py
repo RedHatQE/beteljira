@@ -310,6 +310,15 @@ def upsert_results(
     ``items``: list of ResultItem with ``case_key`` resolved (or left None in
     dry-run mode when only payload checking is needed).
 
+    In dry-run mode with ``client`` passed (i.e. ``--resolve``), outcome
+    accounting mirrors execute mode read-only: outcomes with no resolved
+    Test Case are reported as ``skipped ("no matching Test Case found")``,
+    and each remaining outcome is checked against the parent case via
+    :func:`find_existing_result` so ``report.updated`` (would-update) and
+    ``report.created`` (would-create) reflect reality. Zero writes. With
+    ``client=None`` (plain dry-run), every non-skipped outcome is reported
+    as would-create.
+
     ``assignee``: optional resolved AssigneeResolution (see beteljira.assignee).
     Applied to *newly created* Test Results only. On the update path (the
     result already exists) the assignee is left untouched — attribution stays
@@ -354,6 +363,26 @@ def upsert_results(
                 )
                 if assignee is not None and assignee.resolved:
                     fields["assignee"] = {"accountId": assignee.account_id}
+                if client is not None:
+                    # Live read-only resolve happened (``--resolve``):
+                    # mirror execute-mode accounting so the dry-run does not
+                    # count outcomes that would be skipped at apply time.
+                    # Read-only: get_issue + search only, zero writes.
+                    if not item.case_key:
+                        report.skipped.append((test, "no matching Test Case found"))
+                        continue
+                    existing = find_existing_result(
+                        client,
+                        item.case_key,
+                        fields,
+                        fields.get("labels") or [],
+                        profile,
+                    )
+                    if existing:
+                        report.updated.append((test, existing))
+                    else:
+                        report.created.append((test, None))
+                    continue
                 report.created.append((test, None))
                 continue
             if not item.case_key:
