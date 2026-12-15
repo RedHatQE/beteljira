@@ -29,6 +29,11 @@ Dry-run prints `ASSIGNEE-reattribute would set <name> from <old> to <new>`
 stored assignee needs `--resolve`. With `--execute`, a successful
 re-attribution prints `ASSIGNEE-reattribute set <name> from <old> to <new>`.
 
+**CTC caution:** a manual re-run with `--reattribute` moves attribution of
+every existing result it updates onto the re-runner (i.e. whatever
+`--assignee` resolves to). Attribution otherwise stays with the original
+creator; leave the flag unset for CTC re-runs unless moving it is intended.
+
 ## Scope selection with `--junit`
 
 Both `test-case` and `test-run` accept `--junit <path>` (env: `BETELJIRA_JUNIT`).
