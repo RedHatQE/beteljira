@@ -379,7 +379,15 @@ def upsert_results(
                         profile,
                     )
                     if existing:
-                        report.updated.append((test, existing))
+                        # find_existing_result returns the result key, or —
+                        # after #9 — the full issue dict. Normalize so the
+                        # report and WOULD UPDATE line always carry the key.
+                        existing_key = (
+                            existing.get("key")
+                            if isinstance(existing, dict)
+                            else existing
+                        )
+                        report.updated.append((test, existing_key))
                     else:
                         report.created.append((test, None))
                     continue

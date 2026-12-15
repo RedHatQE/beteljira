@@ -429,11 +429,13 @@ def _print_report(report, dry_run, limit=None):
         for test, _ in report.created:
             click.echo(f"  WOULD CREATE {test.module}::{test.name}")
         for test, key in report.updated:
+            key = key.get("key") if isinstance(key, dict) else key
             click.echo(f"  WOULD UPDATE {key} ({test.module}::{test.name})")
     else:
         for test, key in report.created:
             click.echo(f"  CREATED {key} ({test.module}::{test.name})")
         for test, key in report.updated:
+            key = key.get("key") if isinstance(key, dict) else key
             click.echo(f"  UPDATED {key} ({test.module}::{test.name})")
     for test, reason in report.skipped:
         click.echo(f"  SKIP {test.module}::{test.name} — {reason}")
@@ -1258,6 +1260,13 @@ def test_run(
                     "execute": execute,
                     "ok": report.ok,
                     "assignee": assignee_json,
+                    "counts": {
+                        # created/updated are would-counts in dry-run
+                        "created": len(report.created),
+                        "updated": len(report.updated),
+                        "skipped": len(report.skipped),
+                        "failed": len(report.failed),
+                    },
                     "payloads": payloads,
                 },
                 indent=2,
