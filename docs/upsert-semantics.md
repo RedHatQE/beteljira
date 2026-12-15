@@ -244,6 +244,55 @@ can eyeball in Jira before committing to the rest — the same reason
 -target` constrains a first apply. Bucket scoping (above) already keeps an
 update diff minimal; `--limit` bounds the blast radius of the whole run.
 
+## Created log (belt-and-braces dedup)
+
+`test-case --created-log PATH` (env: `BETELJIRA_CREATED_LOG`; default
+**disabled**) appends one `<unixtime>\t<issue_key>\t<docstring-id>` line per
+successfully **created** Test Case. Before the cf[10591] lookup — and before
+any Jira call for the test — any docstring `:id:` already present in the log
+is reported as skipped with reason `created-log: …`, never as failed.
+
+This exists for **repeated identical batch applies on a single host**: after
+a large `--execute`, Jira's search index may lag real-time writes, so the
+immediately-following run cannot see just-created issues through cf[10591].
+The log closes that gap with a machine-local ledger.
+
+!!! warning "The log goes stale; cf[10591] remains authoritative"
+    The lookup field (`customfield_10591` on RHELTEST, or `tc-*` labels on a
+    vanilla `basic` profile) is and remains the **primary** dedup. The log
+    is a host-local, best-effort backstop:
+
+    - it goes **stale across machines** — a log written on host A says
+      nothing about host B;
+    - it goes stale **across branches** — a branch recreated or re-pointed
+      at a different logical project can carry an irrelevant log;
+    - it never notices **out-of-band Jira edits** (an issue deleted or its
+      `:id:` edited in Jira is invisible to the log).
+
+    Rotate or delete the log at will; the next run degrades gracefully to
+    cf[10591] alone. Never use the log as evidence of what exists in Jira.
+
+Robustness rules (all deliberate):
+
+- **Format**: one line per create, tab-separated unixtime, issue key and
+  docstring `:id:`. Blank lines are ignored; malformed lines
+  (wrong field count, non-numeric timestamp, empty key/id) are warned
+  about and ignored — a corrupt log never aborts or crashes a run.
+- **Size cap**: a file larger than 100 MiB is refused with a warning; the
+  run proceeds using cf[10591] alone. Rotate/truncate the file to
+  re-enable it.
+- **Failures are warnings**: any I/O error while reading or appending is
+  reported as a warning and never fails the command or its exit code. A
+  created issue is never rolled back because the log could not be
+  appended.
+- **Default off**: unset flag and env var ⇒ nothing is read, written or
+  warned — zero behavior change, on purpose.
+- **No `-` sentinel**: the value is always a filesystem path; the log is
+  never written to stdout/stderr.
+- **Create path only**: updates and skips leave no trace in the log, and
+  `test-run` Test Results are not tracked by it (they have their own
+  upsert semantics — see above).
+
 ## What beteljira will not do
 
 - No deletion of issues. Bad records get the `rheltest-archive` label (or your

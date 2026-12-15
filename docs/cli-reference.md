@@ -53,6 +53,64 @@ automation/source URL field (only-if-changed) is **not** governed by
 (activation rides on an item that already consumed a slot).
 See [upsert semantics](upsert-semantics.md#applying-only-the-first-n-writes-limit).
 
+## Self-contained run reports with `--report`
+
+Both `test-case` and `test-run` accept `--report PATH`. At the end of the run
+beteljira writes a single-file, self-contained report. The format is inferred
+from the extension:
+
+- `.html` — a styled single-file report (inline CSS, no external assets):
+  header block (tool version, project, compose, test cycle, architecture,
+  DRY-RUN/EXECUTE banner, UTC timestamp, git ref of the tests checkout when
+  detected), one row per item, and a summary footer (totals by action and by
+  fixVersion).
+- `.md` — a Markdown pipe table with the same content and the same totals.
+
+Columns: case key (or an http-less fallback: the docstring `:id:` or
+`module::name`), action (`created`/`updated`/`skipped`/`failed`/`limited` —
+`skipped (limit)` rows from `--limit` surface as `limited`), result key
+(test-run only), fixVersion, arch, assignee displayName (created Test
+Results only), compose, and a detail column (skip reason / failure message).
+
+All interpolated values are escaped for the target format, and the write is
+atomic (temporary file + `os.replace` in the destination directory), so a
+reader never sees a half-written report. **A failure to write warns and never
+fails the command or alters its exit code.** A missing or unknown extension
+is a usage error *before* any Jira work happens. The report is informational
+only — it is not a record of truth, and the only identity data it carries is
+the assignee displayName of newly created Test Results.
+
+## Belt-and-braces created-log dedup with `--created-log`
+
+`test-case` accepts `--created-log PATH` (env: `BETELJIRA_CREATED_LOG`;
+default **disabled**). When set, every newly **created** Test Case appends one
+tab-separated line to PATH:
+
+```
+<unixtime>\t<issue_key>\t<docstring-id>
+```
+
+On later runs — *before* the cf[10591] lookup, with no Jira call made for the
+test — any docstring `:id:` already present in the log is reported as
+`SKIP … created-log …` (never as failed). This is a backstop for repeated
+identical batch applies on one host, e.g. when a freshly created issue is not
+yet visible to the cf[10591] JQL search (Jira indexing lag right after a large
+apply).
+
+!!! warning "cf[10591] remains the primary dedup"
+    The lookup field (`customfield_10591` on RHELTEST) is authoritative;
+    this log is **host-local best effort**. It goes stale across machines,
+    across branches, and whenever Jira is edited out-of-band. Rotate or
+    delete it freely — the next run falls back to cf[10591] alone. Never use
+    it as evidence that an issue exists (or does not) in Jira.
+
+Malformed lines are warned about and ignored; blank lines are skipped. If the
+file exceeds 100 MiB it is refused: a warning is printed and the run falls
+back to the cf[10591] lookup (rotate/truncate the file to re-enable). Any I/O
+failure while reading or appending is a warning, never a failure. The flag is
+a PATH, not `-` — output never goes to stdout/stderr by design (machine-file
+footgun). Default off: zero behavior change, nothing is read or written.
+
 ## Update scoping with `--update-fields` and `--show-all-diffs`
 
 `test-case` accepts `--update-fields a,b,c` (comma-separated) — overrides the
