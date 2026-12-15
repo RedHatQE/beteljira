@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from beteljira.adf import plain_text_document, table_document
 from beteljira.buckets import evaluate_update, warn_unknown_update_fields
+from beteljira.createdlog import created_log_skip
 from beteljira.diff import canonical_value
 from beteljira.fields import (
     docstring_context,
@@ -335,6 +336,7 @@ def upsert_cases(
     update_fields=None,
     activate=False,
     limit=None,
+    created_log=None,
 ):
     """Create or update Test Cases for collected tests.
 
@@ -372,6 +374,15 @@ def upsert_cases(
     every test; eligible writes beyond the limit are reported as skipped
     with reason ``"skipped (limit)"``. A failing write still consumes a
     slot. ``None``/``0`` disables the limit. Ignored in dry-run mode.
+
+    ``created_log``: optional :class:`beteljira.createdlog.CreatedLog` —
+    belt-and-braces dedup for repeated identical batch applies on one
+    host. When set, a test whose docstring ``:id:`` is already present is
+    reported as ``skipped`` with a ``created-log`` reason *before* any
+    Jira lookup or payload build, and every successful create appends one
+    ``<unixtime>\\t<issue_key>\\t<docstring-id>`` line. ``cf[10591]`` (the
+    profile lookup field) remains the primary dedup; the log goes stale
+    across machines/branches. Default None: zero behavior change.
     """
     report = UpsertReport(dry_run=dry_run)
     effective_update_fields = (
@@ -384,6 +395,8 @@ def upsert_cases(
     eligible = 0
 
     for test in tests:
+        if created_log_skip(report, test, created_log, profile):
+            continue
         fields = build_case_payload(
             test,
             profile,
@@ -439,6 +452,25 @@ def upsert_cases(
                 _persist_lookup_key(fields, test, profile)
                 fields["project"] = {"key": profile.project}
                 key = client.create_issue(fields)
+                if created_log is not None:
+                    lookup_id = docstring_context(test).get(profile.lookup_from)
+                    if lookup_id:
+                        try:
+                            created_log.record(key, lookup_id)
+                        except OSError as exc:  # warn, never fail the run
+                            logger.warning(
+                                "created-log %s: could not append entry for %s: %s",
+                                created_log.path,
+                                key,
+                                exc,
+                            )
+                            report.warnings.append(
+                                (
+                                    test,
+                                    f"created-log {created_log.path}: could not "
+                                    f"record {key}: {exc}",
+                                )
+                            )
                 if activate:
                     try:
                         ok, note = activate_case(client, key)

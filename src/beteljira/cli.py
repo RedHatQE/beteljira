@@ -16,6 +16,7 @@ from beteljira.buckets import (
     warn_unknown_update_fields,
 )
 from beteljira.collector import collect_tests, flatten_tests
+from beteljira.createdlog import created_log_skip, load_created_log
 from beteljira.fields import docstring_context
 from beteljira.junit import correlate, filter_tests_by_junit, parse_junit
 from beteljira.profile import ProfileError, load_profile
@@ -259,6 +260,17 @@ def _write_report_or_warn(
         click.echo(f"  REPORT {report_path}")
 
 
+def _load_created_log_or_warn(created_log_path):
+    """Load the --created-log file (never fails); echo any warnings."""
+
+    if not created_log_path:
+        return None
+    log = load_created_log(created_log_path)
+    for warning in log.warnings:
+        click.echo(f"  WARN {warning}", err=True)
+    return log
+
+
 def _live_resolve_report(
     client,
     tests,
@@ -268,6 +280,7 @@ def _live_resolve_report(
     output_format,
     update_fields=None,
     show_all_diffs=False,
+    created_log=None,
 ):
     """Read-only resolve+diff pass: per case create/update/skip/fail.
 
@@ -286,6 +299,11 @@ def _live_resolve_report(
     matched = unmatched = 0
     for test in tests:
         label = f"{test.module}::{test.name}"
+        if created_log_skip(report, test, created_log, profile):
+            if output_format == "text":
+                reason = report.skipped[-1][1]
+                click.echo(f"  SKIP {label} — {reason}")
+            continue
         try:
             fields = build_case_payload(
                 test,
@@ -567,6 +585,24 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     "Informational only.",
 )
 @click.option(
+    "--created-log",
+    "created_log_path",
+    default=None,
+    envvar="BETELJIRA_CREATED_LOG",
+    metavar="PATH",
+    type=click.Path(dir_okay=False),
+    help="Belt-and-braces dedup for repeated identical batch applies on one "
+    "host. When set, every created Test Case appends a '<unixtime><TAB>"
+    "<issue_key><TAB><docstring-id>' line to PATH, and on later runs any "
+    ":id: already present is reported as skipped 'created-log' (never "
+    "failed) BEFORE the cf[10591] lookup — no Jira call is made for it. "
+    "Default off: zero behavior change. NOTE: cf[10591] remains the "
+    "PRIMARY dedup; this log goes stale across machines, branches, and "
+    "out-of-band Jira edits — rotate or delete it freely. Malformed lines "
+    "are warned about and ignored; a log >100 MiB is refused with a "
+    "warning. Env: BETELJIRA_CREATED_LOG.",
+)
+@click.option(
     "--execute",
     "execute",
     is_flag=True,
@@ -601,6 +637,7 @@ def test_case(
     show_all_diffs,
     activate,
     report_path,
+    created_log_path,
     execute,
     limit,
 ):
@@ -634,10 +671,18 @@ def test_case(
     styled single-file table; .md = Markdown pipe table; format inferred
     from the extension). Written atomically; failure to write warns and
     never fails the command. Informational only.
+
+    --created-log PATH (env BETELJIRA_CREATED_LOG), default DISABLED:
+    append one '<unixtime><TAB><key><TAB><docstring-id>' line per created
+    Test Case; on later runs any :id: already present is skipped as
+    'created-log' (never failed) before the cf[10591] lookup. cf[10591]
+    remains the PRIMARY dedup — the log goes stale across machines and
+    branches. See docs/upsert-semantics.md.
     """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
     report_path = _report_format_or_die(report_path)
+    created_log = _load_created_log_or_warn(created_log_path)
     profile.project = project
     parsed_update_fields = _parse_update_fields(update_fields)
     effective_update_fields = (
@@ -671,6 +716,7 @@ def test_case(
                 update_fields=effective_update_fields,
                 activate=activate,
                 limit=limit,
+                created_log=created_log,
             )
         finally:
             client.close()
@@ -689,6 +735,7 @@ def test_case(
                 output_format,
                 update_fields=effective_update_fields,
                 show_all_diffs=show_all_diffs,
+                created_log=created_log,
             )
         finally:
             client.close()
@@ -707,6 +754,8 @@ def test_case(
         click.echo(banner, err=(output_format == "json"))
         report = UpsertReport(dry_run=True)
         for test in tests:
+            if created_log_skip(report, test, created_log, profile):
+                continue
             report.created.append((test, None))
 
     _write_report_or_warn(
