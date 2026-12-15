@@ -1089,6 +1089,17 @@ def test_run(
     client = None
     if execute or resolve:
         client = _client_or_die(jira_url)
+    else:
+        # Plain dry-run: never touch Jira. Say so up front — every
+        # non-skipped outcome counts as would-create without any lookup,
+        # mirroring test-case's OFFLINE ESTIMATE banner.
+        click.echo(
+            "OFFLINE ESTIMATE (no Jira contact): counts are NOT lookups — "
+            "nothing was checked against Jira; every non-skipped outcome is "
+            "counted as would-create. Pass --resolve for a live, read-only "
+            "accounting.",
+            err=(output_format == "json"),
+        )
     _resolve_fields_or_die(profile, client, strict=execute or resolve)
 
     # Assignee resolution (read-only). Only possible when we may talk to
