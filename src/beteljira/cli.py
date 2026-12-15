@@ -16,8 +16,18 @@ from beteljira.buckets import (
     warn_unknown_update_fields,
 )
 from beteljira.collector import collect_tests, flatten_tests
+from beteljira.fields import docstring_context
 from beteljira.junit import correlate, filter_tests_by_junit, parse_junit
 from beteljira.profile import ProfileError, load_profile
+from beteljira.report import (
+    ReportFormatError,
+    ReportHeader,
+    ReportRow,
+    leading_issue_key,
+    report_format_for,
+    utcnow_iso,
+    write_report,
+)
 from beteljira.sourceurl import compute_source_url, detect_repo
 from beteljira.testcases import (
     UpsertReport,
@@ -132,6 +142,121 @@ def _echo_limit_summary(report, limit, dry_run, err=False):
     applied = getattr(report, "limit_applied", None) or 0
     eligible = getattr(report, "limit_eligible", None) or 0
     click.echo(f"limited: applied {applied} of {eligible} eligible", err=err)
+
+
+def _report_format_or_die(report_path):
+    """Validate the --report extension up front (usage error, before any work)."""
+
+    if not report_path:
+        return None
+    try:
+        report_format_for(report_path)
+    except ReportFormatError as exc:
+        raise click.ClickException(str(exc)) from exc
+    return report_path
+
+
+def _test_label(test):
+    """Plain (http-less) fallback identifier: docstring :id:, else module::name."""
+
+    try:
+        context = docstring_context(test)
+        lookup_id = context.get("id")
+    except Exception:  # noqa: BLE001 — label is best-effort
+        lookup_id = None
+    if lookup_id:
+        return str(lookup_id)
+    return f"{test.module}::{test.name}"
+
+
+def _report_rows(report, *, case_key_of=None, run=None, resolution=None):
+    """Build ReportRows from an UpsertReport.
+
+    ``case_key_of``: optional callable test -> resolved case key (test-run).
+    For test-case (``case_key_of=None``) the created/updated key *is* the
+    case, and skipped/failed rows take a leading issue key out of the
+    reason text when one is embedded.
+    """
+
+    rows = []
+
+    def emit(test, action, key, detail):
+        case = case_key_of(test) if case_key_of else None
+        if action in ("created", "updated"):
+            result_key = key or ""
+            if case_key_of is None:
+                cell = key or _test_label(test)
+            else:
+                cell = case or _test_label(test)
+        else:
+            result_key = ""
+            cell = case or leading_issue_key(detail) or _test_label(test)
+        assignee = ""
+        if (
+            action == "created"
+            and resolution is not None
+            and getattr(resolution, "resolved", False)
+        ):
+            assignee = resolution.display_name or resolution.account_id or ""
+        rows.append(
+            ReportRow(
+                item=cell,
+                action=action,
+                result=result_key,
+                fix_version=run.effective_fix_version() if run else "",
+                arch=run.architecture if run else "",
+                assignee=assignee,
+                compose=run.compose if run else "",
+                detail=detail,
+            )
+        )
+
+    for test, key in report.created:
+        emit(test, "created", key, "")
+    for test, key in report.updated:
+        emit(test, "updated", key, "")
+    for test, reason in report.skipped:
+        reason = str(reason or "")
+        # --limit eligibility overflow ("skipped (limit)") is its own action.
+        action = "limited" if reason.startswith("skipped (limit)") else "skipped"
+        emit(test, action, None, reason)
+    for test, error in report.failed:
+        emit(test, "failed", None, str(error or ""))
+    return rows
+
+
+def _write_report_or_warn(
+    report_path,
+    *,
+    repo,
+    project,
+    execute,
+    run,
+    report,
+    case_key_of=None,
+    resolution=None,
+):
+    """Write the --report file, or warn on any failure (never fails the run)."""
+
+    if not report_path:
+        return
+    header = ReportHeader(
+        tool_version=__version__,
+        project=project,
+        mode="EXECUTE" if execute else "DRY-RUN",
+        timestamp=utcnow_iso(),
+        compose=run.compose if run else "",
+        cycle=run.test_cycle if run else "",
+        arch=run.architecture if run else "",
+        git_ref=(repo.ref if repo else ""),
+    )
+    rows = _report_rows(report, case_key_of=case_key_of, run=run, resolution=resolution)
+    try:
+        write_report(report_path, header, rows)
+    except Exception as exc:  # noqa: BLE001 — report failure must never fail the run
+        click.echo(f"  WARN could not write report {report_path}: {exc}", err=True)
+    else:
+        click.echo(f"  REPORT {report_path}")
 
 
 def _live_resolve_report(
@@ -430,6 +555,18 @@ def validate(source_path, requirements, strict, output_format, ignore_paths):
     "status and a WARN is printed; this never fails the command.",
 )
 @click.option(
+    "--report",
+    "report_path",
+    default=None,
+    metavar="PATH",
+    help="Write a self-contained run report to PATH at the end of the run. "
+    "Format is inferred from the extension: .html = styled single-file table "
+    "(inline CSS, no external assets); .md = Markdown pipe table. Written "
+    "atomically (temporary file + rename in the same directory). Failure to "
+    "write warns and never fails the command or alters its exit code. "
+    "Informational only.",
+)
+@click.option(
     "--execute",
     "execute",
     is_flag=True,
@@ -463,6 +600,7 @@ def test_case(
     update_fields,
     show_all_diffs,
     activate,
+    report_path,
     execute,
     limit,
 ):
@@ -491,9 +629,15 @@ def test_case(
     updates both count, in collection order) — the first N eligible writes
     are applied, the rest are reported as skipped (limit). Resolve/diff
     still covers everything; ignored in dry-run.
+
+    --report PATH: write a self-contained run report at the end (.html =
+    styled single-file table; .md = Markdown pipe table; format inferred
+    from the extension). Written atomically; failure to write warns and
+    never fails the command. Informational only.
     """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
+    report_path = _report_format_or_die(report_path)
     profile.project = project
     parsed_update_fields = _parse_update_fields(update_fields)
     effective_update_fields = (
@@ -564,6 +708,15 @@ def test_case(
         report = UpsertReport(dry_run=True)
         for test in tests:
             report.created.append((test, None))
+
+    _write_report_or_warn(
+        report_path,
+        repo=repo,
+        project=project,
+        execute=execute,
+        run=None,
+        report=report,
+    )
 
     if output_format == "json":
         payloads = [
@@ -713,6 +866,18 @@ def test_case(
     help="Resolve Test Case keys (read-only) even in dry-run mode.",
 )
 @click.option(
+    "--report",
+    "report_path",
+    default=None,
+    metavar="PATH",
+    help="Write a self-contained run report to PATH at the end of the run. "
+    "Format is inferred from the extension: .html = styled single-file table "
+    "(inline CSS, no external assets); .md = Markdown pipe table. Written "
+    "atomically (temporary file + rename in the same directory). Failure to "
+    "write warns and never fails the command or alters its exit code. "
+    "Informational only.",
+)
+@click.option(
     "--format",
     "output_format",
     type=click.Choice(["text", "json"], case_sensitive=False),
@@ -768,6 +933,7 @@ def test_run(
     execute,
     junit_scope,
     limit,
+    report_path,
 ):
     """Record jUnit results as Jira Test Results (upsert; idempotent).
 
@@ -776,9 +942,15 @@ def test_run(
     are applied, the rest are reported as skipped (limit). Outcomes that
     produce no write (skipped tests, no matching Test Case) are not
     eligible. Ignored in dry-run.
+
+    --report PATH: write a self-contained run report at the end (.html =
+    styled single-file table; .md = Markdown pipe table; format inferred
+    from the extension). Written atomically; failure to write warns and
+    never fails the command. Informational only.
     """
     profile = _load_profile_or_die(profile_source)
     project = _project_or_die(profile, project_option)
+    report_path = _report_format_or_die(report_path)
     profile.project = project
 
     run = RunContext(
@@ -940,6 +1112,18 @@ def test_run(
             f"{len(report.updated)} existing result(s) kept their current assignee",
             err=True,
         )
+
+    case_key_by_test = {id(item.test): item.case_key for item in items}
+    _write_report_or_warn(
+        report_path,
+        repo=repo,
+        project=project,
+        execute=execute,
+        run=run,
+        report=report,
+        case_key_of=lambda test: case_key_by_test.get(id(test)),
+        resolution=resolution,
+    )
 
     if output_format == "json":
         payloads = [
