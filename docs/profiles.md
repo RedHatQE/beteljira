@@ -170,10 +170,11 @@ Every field slot in a profile (`assigned_team_field`, `tier_field`,
 `test_steps`, `parameter_field`, `fix_version_field`, `upsert.match`,
 `[case] update_fields`, `lookup.field`, ...) accepts either:
 
-- a **field id** — `customfield_11498` (passed through untouched), or
+- a **field id** — `customfield_11498` (passed through with canonical
+  casing), or
 - a **known system field** — `summary`, `description`, `components`, `labels`,
   `fixVersions`, `assignee`, `issuetype`, `parent`, `reporter`, `project`,
-  `status` (case-insensitive), or
+  `status` (case-insensitive, normalized to the canonical spelling), or
 - a human-readable **field name** as shown in the Jira UI — `"Tier"`,
   `"Test Steps"`.
 
@@ -188,10 +189,10 @@ least one slot actually needs resolving.
 - Exactly one match → the slot is transparently rewritten to the
   `customfield_NNNNN` id.
 - Zero matches → the token is kept as-is and a WARN lists similarly named
-  candidates (best-effort substring match). JQL and payloads will likely fail
-  against Jira — fix the name or use the id.
+  candidates (best-effort substring match, capped at 8). JQL and payloads will
+  likely fail against Jira — fix the name or use the id.
 - More than one match → the first match (in `/field` order) is kept and a
-  WARN lists all of them.
+  WARN lists the matches (capped at 8).
 - If the `/field` call itself fails, the command aborts with a clear error
   (fix Jira access, or spell the slot as an id).
 - Offline flows (no credentials, validation, dry-run without a client) skip

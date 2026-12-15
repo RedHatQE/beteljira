@@ -156,6 +156,62 @@ def test_fetch_failure_raises_resolution_error():
         resolve_profile_fields(profile, client)
 
 
+@pytest.mark.parametrize("payload", [{"error": "nope"}, "oops", 42])
+def test_non_list_field_payload_raises_resolution_error(payload):
+    profile = name_profile(case_tier_field="Tier")
+    client = FakeFieldClient(payload)
+    with pytest.raises(FieldResolutionError, match="expected a list"):
+        resolve_profile_fields(profile, client)
+
+
+def test_none_field_payload_raises_resolution_error():
+    class NoneClient:
+        def list_fields(self):
+            return None
+
+    profile = name_profile(case_tier_field="Tier")
+    with pytest.raises(FieldResolutionError, match="expected a list"):
+        resolve_profile_fields(profile, NoneClient())
+
+
+def test_empty_token_warns_without_fetching():
+    client = FakeFieldClient(FIELDS)
+    profile = name_profile(case_update_fields=["Test Steps"])
+    profile.upsert_match = [""]
+    warnings = resolve_profile_fields(profile, client)
+    assert profile.upsert_match == [""]
+    assert any("empty field token" in w for w in warnings)
+    assert client.list_calls == 1  # only for the real token, not the empty one
+
+
+def test_empty_override_means_no_updates_and_no_fetch():
+    client = FakeFieldClient(FIELDS)
+    assert _resolve_fields_or_die(name_profile(), client, []) == []
+    assert client.list_calls == 0
+
+
+def test_passthrough_tokens_use_canonical_casing():
+    assert is_passthrough_token("CUSTOMFIELD_11500")
+    assert not is_passthrough_token("customfield_١٢٣")  # unicode digits not ids
+    profile = name_profile(case_update_fields=["LABELS", "CUSTOMFIELD_11500"])
+    profile.result_fix_version_field = "FixVersions"
+    client = FakeFieldClient(fail=True)  # must not be called at all
+    warnings = resolve_profile_fields(profile, client)
+    assert warnings == []
+    assert profile.case_update_fields == ["labels", "customfield_11500"]
+    assert profile.result_fix_version_field == "fixVersions"
+    assert client.list_calls == 0
+
+
+def test_ambiguity_warning_is_capped():
+    fields = [{"id": f"customfield_5{i:04}", "name": "Tier"} for i in range(60)]
+    profile = name_profile(case_tier_field="Tier")
+    warnings = resolve_profile_fields(profile, FakeFieldClient(fields))
+    assert profile.case_tier_field == "customfield_50000"
+    assert "+52 more" in warnings[0]
+    assert warnings[0].count("customfield_5") < 20
+
+
 def test_resolve_fields_or_die_resolves_update_fields_override():
     profile = name_profile()
     client = FakeFieldClient(FIELDS)
