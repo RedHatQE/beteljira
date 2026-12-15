@@ -321,7 +321,9 @@ def test_cli_offline_passthrough_keeps_names(tmp_path, monkeypatch):
     assert "customfield_11498" not in payloads[0]
 
 
-def test_cli_fetch_failure_fails_fast_with_clear_message(tmp_path, monkeypatch):
+def test_cli_fetch_failure_plain_dry_run_warns_and_proceeds(tmp_path, monkeypatch):
+    # A plain dry-run writes nothing, so an unreachable /field endpoint must
+    # not hold it hostage: warn, keep the names as-is, exit 0.
     (tmp_path / "test_sample.py").write_text(MODULE)
     profile_path = tmp_path / "names.toml"
     profile_path.write_text(NAME_PROFILE)
@@ -348,10 +350,24 @@ def test_cli_fetch_failure_fails_fast_with_clear_message(tmp_path, monkeypatch):
             str(profile_path),
             "--jira-url",
             "https://fake",
+            "--format",
+            "json",
         ],
     )
-    assert result.exit_code != 0
-    assert "could not list Jira fields" in result.output
+    assert result.exit_code == 0, result.output
+    assert "could not resolve field names" in result.output
+    payloads = json.loads(result.output[result.output.index("[") :])
+    assert "Test Steps" in payloads[0]
+
+
+def test_resolve_fields_or_die_strict_raises(monkeypatch):
+    # strict=True (execute/--resolve) fails fast before any writes.
+    import click
+
+    profile = name_profile(case_tier_field="Tier")
+    client = FakeFieldClient(fail=True)
+    with pytest.raises(click.ClickException, match="could not list Jira fields"):
+        _resolve_fields_or_die(profile, client, ["Tier"], strict=True)
 
 
 def test_list_fields_endpoint(httpserver, monkeypatch):

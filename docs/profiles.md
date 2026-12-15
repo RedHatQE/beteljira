@@ -193,8 +193,11 @@ least one slot actually needs resolving.
   likely fail against Jira — fix the name or use the id.
 - More than one match → the first match (in `/field` order) is kept and a
   WARN lists the matches (capped at 8).
-- If the `/field` call itself fails, the command aborts with a clear error
-  (fix Jira access, or spell the slot as an id).
+- If the `/field` call itself fails: a run that will write (or do a live
+  `--resolve`) aborts with a clear error before doing any work (fix Jira
+  access, spell the slot as an id, or pass `--update-fields ''` to perform no
+  case updates). A plain dry-run writes nothing, so it warns and keeps the
+  names as-is instead of aborting.
 - Offline flows (no credentials, validation, dry-run without a client) skip
   resolution silently; unresolved names are sent verbatim.
 
