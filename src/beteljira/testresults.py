@@ -557,6 +557,24 @@ def upsert_results(
                     try:
                         client.update_issue(key, {field_name: value})
                     except Exception as exc:  # noqa: BLE001 — report, continue
+                        # The compliance gateway can answer 5xx after the write
+                        # was applied server-side; read the field back before
+                        # reporting failure.
+                        try:
+                            stored = client.get_issue(key, fields=[field_name])
+                            stored_value = (
+                                (stored or {}).get("fields", {}).get(field_name)
+                            )
+                        except Exception:  # noqa: BLE001 — fall back to failure
+                            stored_value = None
+                        if stored_value == value:
+                            logger.info(
+                                "follow-up PUT for %s on %s failed (%s) but the write landed — treating as success",
+                                field_name,
+                                key,
+                                exc,
+                            )
+                            continue
                         logger.error(
                             "created %s but setting %s failed: %s",
                             key,

@@ -5,7 +5,7 @@ import re
 import pytest
 
 from beteljira.collector import collect_tests, flatten_tests
-from beteljira.jiraclient import JiraClientError
+from beteljira.jiraclient import JiraClientError, JiraWriteError
 from beteljira.junit import JUnitOutcome
 from beteljira.profile import load_builtin_profile
 from beteljira.testcases import resolve_case_key, upsert_cases
@@ -639,17 +639,55 @@ def test_parameter_match_ignores_boilerplate_prose(tmp_path):
     assert second.updated and not second.created
 
 
-class FailingUpdateFakeJira(FakeJira):
-    """FakeJira whose update_issue fails for the given field names."""
+class ScreenDroppingFakeJira(FakeJira):
+    """FakeJira that drops screen-less create fields, like RHELTEST's create screen.
+
+    The real create screen silently drops these fields; they only stick via
+    the follow-up PUT, so a failed PUT leaves them absent on read-back.
+    """
+
+    screen_dropped = ("customfield_11500", "customfield_10742")
+
+    def create_issue(self, fields):
+        fields = dict(fields)
+        for name in self.screen_dropped:
+            fields.pop(name, None)
+        return super().create_issue(fields)
+
+
+class FailingUpdateFakeJira(ScreenDroppingFakeJira):
+    """update_issue fails for the given field names (read-back shows them absent)."""
 
     def __init__(self, fail_on=()):
         super().__init__()
         self.fail_on = set(fail_on)
+        self.screen_dropped = tuple(self.fail_on)
 
     def update_issue(self, key, fields):
         if any(name in self.fail_on for name in fields):
             raise JiraClientError("HTTP 400: Field cannot be set on this screen")
         return super().update_issue(key, fields)
+
+
+class LandedWriteFakeJira(ScreenDroppingFakeJira):
+    """update_issue applies the write, then raises a 500-like error (UPP gateway)."""
+
+    def update_issue(self, key, fields):
+        super().update_issue(key, fields)
+        raise JiraWriteError(
+            "PUT issue failed: HTTP 500: UPPHTTPClientException: "
+            "UPP returned result with missing actions from input"
+        )
+
+
+class DroppedWriteFakeJira(ScreenDroppingFakeJira):
+    """update_issue raises a 500-like error without applying the write."""
+
+    def update_issue(self, key, fields):
+        raise JiraWriteError(
+            "PUT issue failed: HTTP 500: UPPHTTPClientException: "
+            "UPP returned result with missing actions from input"
+        )
 
 
 def _create_result(
@@ -767,6 +805,55 @@ def test_create_post_create_put_failure_does_not_abort_run(tmp_path):
     # Both results were created despite both PUT failures.
     assert len(report.created) == len(tests)
     assert len(report.failed) == len(tests)
+
+
+def test_create_post_create_put_500_with_landed_write_counts_as_success(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = LandedWriteFakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    report = _create_result(
+        client,
+        case_key,
+        tests[0],
+        component_versions=["rpm-name-1.2.3-4.el10"],
+        profile=profile,
+    )
+    # The 500 from the compliance gateway is not a failure: the writes landed.
+    assert not report.failed
+    result_key = report.created[0][1]
+    stored = client.issues[result_key]["fields"]
+    assert stored["customfield_11500"] == "RHEL-10.4-20261125.1"
+    assert stored["customfield_10742"] == "rpm-name-1.2.3-4.el10"
+
+
+def test_create_post_create_put_500_without_landed_write_reports_failure(tmp_path):
+    profile = load_builtin_profile("rheltest")
+    profile.project = "RHELTEST"
+    tests = collect_all(tmp_path)
+    client = DroppedWriteFakeJira()
+    case_key = upsert_cases(client, tests, profile, dry_run=False).created[0][1]
+
+    report = _create_result(
+        client,
+        case_key,
+        tests[0],
+        component_versions=["rpm-name-1.2.3-4.el10"],
+        profile=profile,
+    )
+    # The write did not land: failure is reported as today.
+    result_key = report.created[0][1]
+    failed_messages = [message for _, message in report.failed]
+    assert any(
+        f"created {result_key} but setting customfield_11500 failed" in message
+        for message in failed_messages
+    )
+    assert any(
+        f"created {result_key} but setting customfield_10742 failed" in message
+        for message in failed_messages
+    )
 
 
 def test_dry_run_makes_no_post_create_put(tmp_path):

@@ -51,8 +51,10 @@ class JiraNotFoundError(JiraClientError):
 class JiraWriteError(JiraClientError):
     """A write failed with an HTTP error response.
 
-    The outcome is known: Jira rejected the request and nothing was created
-    or modified. Callers may fix the payload and retry deliberately.
+    Jira rejected (or failed to acknowledge) the request, but the write may
+    still have been applied server-side — notably compliance-gateway 5xx
+    responses returned after the change landed. Callers that need to know
+    the outcome should read the resource back before retrying.
     """
 
 
