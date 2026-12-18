@@ -8,6 +8,11 @@ import platform
 import click
 
 from beteljira import __version__
+from beteljira.activate import (
+    activate_drafts,
+    load_issue_keys_file,
+    parse_issue_keys,
+)
 from beteljira.buckets import (
     ScopedDiff,
     bucket_for,
@@ -456,6 +461,29 @@ def _print_report(report, dry_run, limit=None):
         f"{len(report.skipped)} skipped, {len(report.failed)} failed"
     )
     _echo_limit_summary(report, limit, dry_run)
+
+
+def _print_activate_report(report, dry_run):
+    if dry_run:
+        click.echo("DRY-RUN: no changes made to Jira")
+    for key in report.activated:
+        click.echo(f"  ACTIVATE {key} (Draft -> Active)")
+    for key, reason in report.skipped:
+        click.echo(f"  SKIP {key} — {reason}")
+    for key, message in report.warnings:
+        click.echo(f"  WARN {key} — {message}", err=True)
+    for key, error in report.failed:
+        click.echo(f"  FAIL {key} — {error}", err=True)
+    if dry_run:
+        click.echo(
+            f"{len(report.activated)} to activate, {len(report.skipped)} skipped, "
+            f"{len(report.failed)} failed"
+        )
+    else:
+        click.echo(
+            f"{len(report.activated)} activated, {len(report.skipped)} skipped, "
+            f"{len(report.failed)} failed"
+        )
 
 
 @click.group()
@@ -1336,6 +1364,143 @@ def test_run(
             if report.updated:
                 matched_summary += f" would-update={len(report.updated)}"
         click.echo(matched_summary)
+    if not report.ok:
+        raise SystemExit(1)
+
+
+@main.command(name="test-case-activate")
+@click.option(
+    "--issue",
+    "issue_opts",
+    multiple=True,
+    metavar="KEY",
+    help="Issue key to activate (repeatable; comma-separated values are "
+    "accepted, e.g. --issue RHELTEST-1,RHELTEST-2). Explicit selection is "
+    "required — there is no 'activate every Draft' mode. Keys are deduplicated.",
+)
+@click.option(
+    "--from-file",
+    "from_file",
+    default=None,
+    metavar="PATH",
+    type=click.Path(exists=True, dir_okay=False),
+    help="Read issue keys from PATH, one key per line. Blank lines and lines "
+    "starting with '#' are ignored; commas per line are tolerated.",
+)
+@click.option(
+    "--jira-url",
+    "jira_url",
+    default=None,
+    help="Jira base URL (overrides BETELJIRA_JIRA_URL).",
+)
+@click.option(
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "json"], case_sensitive=False),
+    default="text",
+)
+@click.option(
+    "--verify/--no-verify",
+    "verify",
+    default=True,
+    help="After each executed transition, re-fetch the issue and confirm its "
+    "status reads Active; a mismatch is reported as FAIL (default: on). "
+    "Ignored in dry-run. If a transition errors but the issue reads Active "
+    "on re-check, it is treated as activated with a WARN.",
+)
+@click.option(
+    "--execute",
+    "execute",
+    is_flag=True,
+    default=False,
+    help="Transition the selected Draft issues to Active. Without this flag, "
+    "only a dry-run plan is printed (read-only status checks; nothing is "
+    "written).",
+)
+def test_case_activate(
+    issue_opts,
+    from_file,
+    jira_url,
+    output_format,
+    verify,
+    execute,
+):
+    """Transition existing Draft Test Cases to Active.
+
+    Explicit selection only: pass --issue KEY (repeatable, comma-separated
+    allowed) and/or --from-file PATH (one key per line). Refuses to run
+    without a selector — beteljira never scans Jira for Draft issues on its
+    own.
+
+    Per key: the issue is fetched; a missing issue is FAIL, an issue whose
+    status is not Draft is SKIP (the actual status is reported), and a
+    Draft issue is transitioned to Active via its own workflow transitions
+    (the transition whose target status is Active is picked; no transition
+    id is hardcoded; ambiguous or missing Active transitions keep the issue
+    in Draft and are reported as FAIL). Re-running after activation is a
+    no-op: everything reports SKIP and the exit code is 0.
+
+    Dry-run (default) prints the plan and writes nothing. With --execute
+    each transition is applied and (unless --no-verify) the issue is
+    re-fetched to confirm status Active; mismatches are reported as FAIL.
+    Exit code is 1 if any key failed, else 0.
+    """
+
+    keys = parse_issue_keys(issue_opts)
+    if from_file:
+        try:
+            file_keys = load_issue_keys_file(from_file)
+        except OSError as exc:
+            raise click.ClickException(
+                f"could not read --from-file {from_file}: {exc}"
+            ) from exc
+        seen = set(keys)
+        keys.extend(key for key in file_keys if key not in seen)
+    if not keys:
+        raise click.ClickException(
+            "explicit selection required: pass --issue KEY (repeatable, "
+            "comma-separated allowed) and/or --from-file PATH (one key per "
+            "line). beteljira never activates Draft issues without a selector."
+        )
+    # Credentials are required even for the dry-run plan: the whole point is
+    # to check each issue's status and skip what is not Draft.
+    client = _client_or_die(jira_url)
+    try:
+        report = activate_drafts(client, keys, dry_run=not execute, verify=verify)
+    finally:
+        client.close()
+
+    if output_format == "json":
+        click.echo(
+            json.dumps(
+                {
+                    "execute": execute,
+                    "ok": report.ok,
+                    "counts": {
+                        "activated": len(report.activated),
+                        "skipped": len(report.skipped),
+                        "failed": len(report.failed),
+                    },
+                    "activated": list(report.activated),
+                    "skipped": [
+                        {"key": key, "reason": reason} for key, reason in report.skipped
+                    ],
+                    "failed": [
+                        {"key": key, "error": error} for key, error in report.failed
+                    ],
+                    "warnings": [
+                        {"key": key, "message": message}
+                        for key, message in report.warnings
+                    ],
+                },
+                indent=2,
+            )
+        )
+        if not report.ok:
+            raise SystemExit(1)
+        return
+
+    _print_activate_report(report, dry_run=not execute)
     if not report.ok:
         raise SystemExit(1)
 

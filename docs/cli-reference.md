@@ -56,6 +56,43 @@ matching transition, an ambiguous match, or an API error — is logged as a WARN
 case stays in its current status, and the command is not failed. The update path
 never transitions. Dry-run and `--resolve` make no workflow calls.
 
+## Activating existing Draft Test Cases with `test-case-activate`
+
+`test-case-activate` transitions **existing** issues whose status is **Draft** to
+**Active** — explicit selection only, never an implicit "activate every Draft" sweep.
+`--activate` (above) only affects cases created in the same run; this command is for
+backfilling issues that were imported or created earlier.
+
+```console
+$ beteljira test-case-activate --issue RHELTEST-93645,RHELTEST-93646          # dry-run plan
+$ beteljira test-case-activate --from-file draft-keys.txt                     # one key per line
+$ beteljira test-case-activate --from-file draft-keys.txt --execute           # apply
+```
+
+- **Selection (required):** `--issue KEY` (repeatable; comma-separated values accepted,
+  keys deduplicated) and/or `--from-file PATH` (one key per line; blank lines and
+  `#`-comments ignored). Running with no selector is a usage error — beteljira refuses.
+- **Per key:** the issue is fetched; a missing or unreadable issue is `FAIL`; an issue
+  whose status is not Draft is `SKIP` (the actual status is reported); a Draft issue is
+  transitioned to Active via its own workflow transitions — the transition whose target
+  status is Active is picked (matched case-insensitively on transition or target status
+  name; an exact `Active` match is preferred). No transition id is hardcoded. A missing
+  or ambiguous Active transition keeps the issue in Draft and is reported as `FAIL`.
+- **Dry-run is the default** and writes nothing: each selected key is checked (read-only)
+  and a plan is printed (`ACTIVATE`/`SKIP`/`FAIL` plus a counts line). `--execute`
+  applies the transitions; without credentials the command refuses to run at all — the
+  Draft check is the safety gate.
+- **Post-verify (default on with `--execute`):** each activated issue is re-fetched and
+  must read back as Active; a mismatch is `FAIL`. `--no-verify` disables the re-read.
+  If a transition errors but the issue reads Active on re-check, it counts as activated
+  with a `WARN` (a 5xx may still mean the write landed).
+- **Idempotent:** re-running after activation reports `SKIP` (status is Active) for
+  every key and exits 0. Exit code is 1 if any key fails, else 0.
+- `--format json` emits a single JSON summary object (`execute`, `ok`, `counts`,
+  per-key `activated`/`skipped`/`failed`/`warnings` lists); the exit-code contract is
+  unchanged. `--jira-url` overrides `BETELJIRA_JIRA_URL`. Credentials are the same as
+  every other command (see [authentication](authentication.md)).
+
 ## Bounded apply with `--limit`
 
 Both `test-case` and `test-run` accept `--limit N` (env: `BETELJIRA_LIMIT`).
